@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --color-md-primary: #0061A4;
+    --color-md-on-primary: #FFFFFF;
+    --color-md-primary-container: #D1E4FF;
+    --color-md-on-primary-container: #001D36;
+    --color-md-surface: #F8FAFD;
+    --color-md-on-surface: #191C1E;
+    --color-md-surface-container: #EFF4FA;
+    --color-md-surface-container-low: #F2F7FC;
+    --color-md-surface-container-high: #E4ECF6;
+    --color-md-outline: #73777F;
+    --color-md-outline-variant: #C3C7D0;
+  }
+
+  body {
+    font-family: 'Roboto', system-ui, -apple-system, sans-serif;
+    background-color: var(--color-md-surface);
+    color: var(--color-md-on-surface);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* Allow text selection inside code blocks and explanations */
+  pre, code, .selectable-text {
+    user-select: text;
+    -webkit-user-select: text;
+    font-family: 'Roboto Mono', monospace;
+  }
+}
+
+/* Custom modern scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #EFF4FA;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #B6C4D4;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #8798AA;
+}
+
+/* Print layout for certificate */
+@media print {
+  body {
+    background: white !important;
+    color: black !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+}

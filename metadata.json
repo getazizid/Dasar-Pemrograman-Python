@@ -1,0 +1,6 @@
+{
+  "name": "PySmanaba - Belajar Python SMAN 1 Batu",
+  "description": "Aplikasi Pembelajaran Interaktif Dasar Pemrograman Python & Kuis Terkunci Khusus Siswa SMAN 1 Batu Mata Pelajaran Informatika",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
