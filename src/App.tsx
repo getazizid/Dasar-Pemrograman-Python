@@ -1,7 +1,18 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Student, ChapterProgress } from './types';
 import { CURRICULUM_DATA } from './data/curriculum';
 import { useExamSecurity } from './hooks/useExamSecurity';
+import { useIdleTimeout } from './hooks/useIdleTimeout';
+import {
+  IDLE_TIMEOUT_MS,
+  STORAGE_KEYS,
+  clearStudentLocalCache,
+  createDefaultProgressList,
+  generateSessionToken,
+  sanitizeStartupCache,
+  touchStudentActivity,
+} from './utils/sessionStorage';
+import { syncStudentSession } from './services/supabaseApi';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
 import { ChapterNav } from './components/ChapterNav';
@@ -11,12 +22,60 @@ import { PythonPlayground } from './components/PythonPlayground';
 import { CertificateView } from './components/CertificateView';
 import { ViolationModal } from './components/ViolationModal';
 import { ViolationLogModal } from './components/ViolationLogModal';
+import { AdminDashboard } from './components/AdminDashboard';
+
+function checkIsAdminPath(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    window.location.pathname.toLowerCase().startsWith('/admin') ||
+    window.location.hash.toLowerCase() === '#admin'
+  );
+}
 
 export default function App() {
+  // Run cache sanitization synchronously once before reading student/progress/violations
+  const [startupNotice, setStartupNotice] = useState<string | null>(() => {
+    const { wasExpired } = sanitizeStartupCache();
+    return wasExpired
+      ? 'Sesi belajar sebelumnya otomatis berakhir dan cache/riwayat telah dibersihkan karena tidak ada aktivitas selama 20 menit.'
+      : null;
+  });
+
+  // Admin view routing (/admin or #admin)
+  const [isAdminView, setIsAdminView] = useState<boolean>(() => checkIsAdminPath());
+
+  useEffect(() => {
+    const syncRoute = () => setIsAdminView(checkIsAdminPath());
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  const openAdmin = useCallback(() => {
+    try {
+      window.history.pushState({}, '', '/admin');
+    } catch {
+      window.location.hash = '#admin';
+    }
+    setIsAdminView(true);
+  }, []);
+
+  const closeAdmin = useCallback(() => {
+    try {
+      window.history.pushState({}, '', '/');
+    } catch {
+      window.location.hash = '';
+    }
+    setIsAdminView(false);
+  }, []);
+
   // Student login state
   const [student, setStudent] = useState<Student | null>(() => {
     try {
-      const saved = localStorage.getItem('pysmanaba_student');
+      const saved = localStorage.getItem(STORAGE_KEYS.STUDENT);
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
@@ -26,21 +85,15 @@ export default function App() {
   // Chapter progress state
   const [progressList, setProgressList] = useState<ChapterProgress[]>(() => {
     try {
-      const saved = localStorage.getItem('pysmanaba_progress');
-      if (saved) return JSON.parse(saved);
+      const savedStudent = localStorage.getItem(STORAGE_KEYS.STUDENT);
+      if (savedStudent) {
+        const saved = localStorage.getItem(STORAGE_KEYS.PROGRESS);
+        if (saved) return JSON.parse(saved);
+      }
     } catch {
       // fallback
     }
-
-    // Default: Bab 1 unlocked, others locked
-    return CURRICULUM_DATA.map((ch, idx) => ({
-      chapterId: ch.id,
-      hasReadMaterial: false,
-      isUnlocked: idx === 0, // Bab 1 is unlocked initially
-      isQuizPassed: false,
-      bestScore: 0,
-      attempts: 0,
-    }));
+    return createDefaultProgressList();
   });
 
   // Navigation states
@@ -49,7 +102,7 @@ export default function App() {
   const [currentMode, setCurrentMode] = useState<'material' | 'quiz'>('material');
   const [isViolationLogOpen, setIsViolationLogOpen] = useState<boolean>(false);
 
-  // Security hook (anti-cheat: fullscreen, tab-switching, app-blur)
+  // Security hook (anti-cheat: fullscreen, tab-switching, app-blur) - paused on Admin page
   const {
     isFullscreen,
     violations,
@@ -59,7 +112,7 @@ export default function App() {
     dismissAlert,
     resetViolations,
   } = useExamSecurity({
-    isActive: !!student,
+    isActive: !!student && !isAdminView,
     onViolation: (record) => {
       // Update student's violation tally
       setStudent((prev) => {
@@ -70,7 +123,7 @@ export default function App() {
           violationsList: [record, ...prev.violationsList],
         };
         try {
-          localStorage.setItem('pysmanaba_student', JSON.stringify(updated));
+          localStorage.setItem(STORAGE_KEYS.STUDENT, JSON.stringify(updated));
         } catch {
           // ignore
         }
@@ -79,37 +132,115 @@ export default function App() {
     },
   });
 
-  // Sync progress to localStorage
-  useEffect(() => {
-    try {
-      localStorage.setItem('pysmanaba_progress', JSON.stringify(progressList));
-    } catch {
-      // ignore
-    }
-  }, [progressList]);
+  // Keep refs for latest values in timeout/logout callbacks
+  const latestStateRef = useRef({ student, progressList, violations });
+  latestStateRef.current = { student, progressList, violations };
 
-  // Handle Login
-  const handleLogin = async (newStudent: Student) => {
-    setStudent(newStudent);
+  // Handle 20-minute inactivity auto-clear
+  const handleIdleTimeout = useCallback(() => {
+    const { student: curStudent, progressList: curProgress, violations: curViolations } =
+      latestStateRef.current;
+
+    if (curStudent) {
+      syncStudentSession(curStudent, curProgress, curViolations, 'idle_timeout').catch(
+        () => {}
+      );
+    }
+
+    exitFullscreen();
+    clearStudentLocalCache();
+    resetViolations();
+    setStudent(null);
+    setProgressList(createDefaultProgressList());
+    setActiveTab('curriculum');
+    setCurrentChapterId(1);
+    setCurrentMode('material');
+    setIsViolationLogOpen(false);
+    setStartupNotice(
+      'Sesi sebelumnya otomatis berakhir dan cache/riwayat telah dibersihkan karena tidak ada aktivitas selama 20 menit.'
+    );
+  }, [exitFullscreen, resetViolations]);
+
+  useIdleTimeout({
+    isActive: !!student && !isAdminView,
+    timeoutMs: IDLE_TIMEOUT_MS,
+    onTimeout: handleIdleTimeout,
+  });
+
+  // Sync progress to localStorage ONLY when a student is logged in
+  useEffect(() => {
+    if (!student) return;
     try {
-      localStorage.setItem('pysmanaba_student', JSON.stringify(newStudent));
+      localStorage.setItem(STORAGE_KEYS.PROGRESS, JSON.stringify(progressList));
     } catch {
       // ignore
     }
+  }, [student, progressList]);
+
+  // Debounced sync of student session, quiz scores, and violations to Supabase
+  useEffect(() => {
+    if (!student || isAdminView) return;
+    const timer = window.setTimeout(() => {
+      syncStudentSession(student, progressList, violations, 'active').catch(() => {});
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [student, progressList, violations, isAdminView]);
+
+  // Handle Login — strictly isolate new student from any leftover cache
+  const handleLogin = async (newStudent: Student) => {
+    clearStudentLocalCache();
+    resetViolations();
+
+    const freshProgress = createDefaultProgressList();
+    const freshStudent: Student = {
+      ...newStudent,
+      sessionToken: newStudent.sessionToken || generateSessionToken(),
+      totalViolations: 0,
+      violationsList: [],
+    };
+
+    setStartupNotice(null);
+    setProgressList(freshProgress);
+    setActiveTab('curriculum');
+    setCurrentChapterId(1);
+    setCurrentMode('material');
+    setIsViolationLogOpen(false);
+    setStudent(freshStudent);
+
+    try {
+      localStorage.setItem(STORAGE_KEYS.STUDENT, JSON.stringify(freshStudent));
+      localStorage.setItem(STORAGE_KEYS.SESSION_TOKEN, freshStudent.sessionToken);
+      localStorage.setItem(STORAGE_KEYS.PROGRESS, JSON.stringify(freshProgress));
+      touchStudentActivity();
+    } catch {
+      // ignore
+    }
+
+    syncStudentSession(freshStudent, freshProgress, [], 'active').catch(() => {});
+
     // Automatically attempt fullscreen upon entering
     await enterFullscreen();
   };
 
-  // Handle Logout
+  // Handle Logout — sync final state to teacher Admin and wipe all local cache
   const handleLogout = () => {
     if (
       window.confirm(
-        'Apakah Anda yakin ingin keluar dari sesi belajar? Progres nilai Anda akan tetap tersimpan.'
+        'Apakah Anda yakin ingin keluar? Data nilai dan hasil ulangan Anda sudah terekam untuk Guru, dan cache komputer ini akan dibersihkan untuk siswa berikutnya.'
       )
     ) {
+      if (student) {
+        syncStudentSession(student, progressList, violations, 'logout').catch(() => {});
+      }
       exitFullscreen();
+      clearStudentLocalCache();
+      resetViolations();
       setStudent(null);
-      localStorage.removeItem('pysmanaba_student');
+      setProgressList(createDefaultProgressList());
+      setActiveTab('curriculum');
+      setCurrentChapterId(1);
+      setCurrentMode('material');
+      setIsViolationLogOpen(false);
     }
   };
 
@@ -131,29 +262,28 @@ export default function App() {
     setCurrentMode('quiz');
   };
 
-  // Pass quiz handler
-  const handlePassQuiz = (score: number) => {
-    setProgressList((prev) => {
-      return prev.map((p) => {
+  // Record every quiz attempt (passed or failed)
+  const handleQuizAttempt = (score: number, passed: boolean) => {
+    setProgressList((prev) =>
+      prev.map((p) => {
         if (p.chapterId === currentChapterId) {
           return {
             ...p,
-            isQuizPassed: true,
+            isQuizPassed: p.isQuizPassed || passed,
             bestScore: Math.max(p.bestScore, score),
             attempts: p.attempts + 1,
             lastAttemptAt: new Date().toISOString(),
           };
         }
-        // Unlock next chapter if this was passed
-        if (p.chapterId === currentChapterId + 1) {
+        if (passed && p.chapterId === currentChapterId + 1) {
           return {
             ...p,
             isUnlocked: true,
           };
         }
         return p;
-      });
-    });
+      })
+    );
   };
 
   const handleGoToNextChapter = () => {
@@ -180,9 +310,20 @@ export default function App() {
   const completedChaptersCount = progressList.filter((p) => p.isQuizPassed).length;
   const totalChaptersCount = CURRICULUM_DATA.length;
 
+  // Render Admin Dashboard when /admin or #admin route is active
+  if (isAdminView) {
+    return <AdminDashboard onBackToStudent={closeAdmin} />;
+  }
+
   // If student is not logged in, render the login page
   if (!student) {
-    return <LoginScreen onLogin={handleLogin} />;
+    return (
+      <LoginScreen
+        onLogin={handleLogin}
+        onOpenAdmin={openAdmin}
+        sessionNotice={startupNotice}
+      />
+    );
   }
 
   return (
@@ -234,9 +375,11 @@ export default function App() {
                 />
               ) : (
                 <QuizView
+                  key={`${student.sessionToken}-${currentChapterId}`}
                   chapter={currentChapter}
                   progress={currentChapterProgress}
-                  onPassQuiz={handlePassQuiz}
+                  onPassQuiz={() => {}}
+                  onQuizAttempt={handleQuizAttempt}
                   onBackToMaterial={() => setCurrentMode('material')}
                   onGoToNextChapter={handleGoToNextChapter}
                   hasNextChapter={currentChapterId < CURRICULUM_DATA.length}
@@ -246,7 +389,9 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'playground' && <PythonPlayground />}
+        {activeTab === 'playground' && (
+          <PythonPlayground key={student.sessionToken} student={student} />
+        )}
 
         {activeTab === 'certificate' && (
           <CertificateView
@@ -263,12 +408,12 @@ export default function App() {
           <p>
             © {new Date().getFullYear()} SMAN 1 Batu • Mata Pelajaran Informatika
           </p>
-          <p className="flex items-center gap-2">
+          <p className="flex items-center gap-2 flex-wrap justify-center">
             <span>Sistem Pembelajaran Terpantau Full Screen</span>
             <span>•</span>
             <button
               onClick={() => setIsViolationLogOpen(true)}
-              className="text-red-600 hover:text-red-700 hover:underline font-bold"
+              className="text-red-600 hover:text-red-700 hover:underline font-bold cursor-pointer"
             >
               Lihat Audit Pelanggaran ({violations.length})
             </button>

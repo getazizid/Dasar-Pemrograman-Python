@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Student } from '../types';
+import { generateSessionToken } from '../utils/sessionStorage';
 import {
   GraduationCap,
   ShieldCheck,
@@ -8,13 +9,21 @@ import {
   ArrowRight,
   BookMarked,
   CheckCircle2,
+  Shield,
+  Clock,
 } from 'lucide-react';
 
 interface LoginScreenProps {
   onLogin: (student: Student) => Promise<void> | void;
+  onOpenAdmin: () => void;
+  sessionNotice?: string | null;
 }
 
-export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
+export const LoginScreen: React.FC<LoginScreenProps> = ({
+  onLogin,
+  onOpenAdmin,
+  sessionNotice,
+}) => {
   const [name, setName] = useState('');
   const [className, setClassName] = useState('');
   const [nisn, setNisn] = useState('');
@@ -44,6 +53,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
     setIsSubmitting(true);
     try {
       const studentData: Student = {
+        sessionToken: generateSessionToken(),
         name: name.trim(),
         className: className.trim(),
         nisn: nisn.trim() || undefined,
@@ -69,6 +79,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
       {/* Main Container */}
       <div className="w-full max-w-xl bg-[#EFF4FA] border border-[#D7E3F8] rounded-[32px] sm:rounded-[40px] shadow-lg shadow-blue-900/5 p-6 sm:p-10 relative z-10">
         
+        {/* Top Admin Guru Shortcut */}
+        <div className="flex justify-end mb-2">
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/80 hover:bg-white border border-[#D7E3F8] text-xs font-semibold text-[#0061A4] shadow-xs transition-all active:scale-95 cursor-pointer"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            <span>Admin Guru</span>
+          </button>
+        </div>
+
         {/* School Branding */}
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-3xl bg-[#0061A4] text-white shadow-md shadow-blue-600/30 mb-4 transform hover:scale-105 transition-transform duration-300">
@@ -84,6 +106,13 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
             Modul Pembelajaran Interaktif Dasar Pemrograman Python & Kuis Terkunci
           </p>
         </div>
+
+        {sessionNotice && (
+          <div className="mb-6 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex items-start gap-3">
+            <Clock className="w-5 h-5 shrink-0 mt-0.5 text-amber-600" />
+            <span>{sessionNotice}</span>
+          </div>
+        )}
 
         {error && (
           <div className="mb-6 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-start gap-3">
@@ -170,7 +199,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin }) => {
               <li className="flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#0061A4] shrink-0 mt-0.5" />
                 <span>
-                  <strong>Syarat Kelulusan Berjenjang:</strong> Siswa diwajibkan membaca materi terlebih dahulu lalu mengerjakan kuis dengan nilai minimal <strong>80% (KKM)</strong> untuk membuka bab berikutnya.
+                  <strong>Reset Otomatis 20 Menit:</strong> Sesi belajar dimulai bersih untuk setiap siswa dan riwayat browser otomatis dibersihkan jika tidak ada aktivitas selama 20 menit.
                 </span>
               </li>
             </ul>

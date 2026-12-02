@@ -1,18 +1,29 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { runPythonCode, ExecutionResult } from '../utils/pythonRunner';
+import { ExamConfig, Student, StudentSubmissionSummary } from '../types';
 import {
-  Code2,
+  fetchExamConfig,
+  getStudentSubmissions,
+  isSupabaseConfigured,
+  submitPythonCode,
+} from '../services/supabaseApi';
+import { STORAGE_KEYS } from '../utils/sessionStorage';
+import {
   Play,
   RotateCcw,
   Trash2,
   Terminal,
-  Sparkles,
   Check,
   Copy,
   Download,
   FileCode,
-  Sliders,
-  HelpCircle,
+  Send,
+  ClipboardCheck,
+  CheckCircle2,
+  AlertCircle,
+  Clock,
+  FileSpreadsheet,
+  RefreshCw,
 } from 'lucide-react';
 
 const COMPILER_TEMPLATES = [
@@ -141,39 +152,156 @@ else:
   },
 ];
 
-export const PythonPlayground: React.FC = () => {
+interface PythonPlaygroundProps {
+  student: Student;
+}
+
+export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({ student }) => {
   const [code, setCode] = useState(() => {
     try {
-      return localStorage.getItem('pysmanaba_saved_code') || COMPILER_TEMPLATES[0].code;
+      return localStorage.getItem(STORAGE_KEYS.SAVED_CODE) || COMPILER_TEMPLATES[0].code;
     } catch {
       return COMPILER_TEMPLATES[0].code;
     }
   });
 
-  const [stdinText, setStdinText] = useState('Budi Pratama\nX-7\n90');
+  const [stdinText, setStdinText] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.SAVED_STDIN) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [showStdin, setShowStdin] = useState(false);
   const [result, setResult] = useState<ExecutionResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [copied, setCopied] = useState(false);
   const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg'>('base');
 
+  // Exam & Admin submission state
+  const [examConfig, setExamConfig] = useState<ExamConfig | null>(null);
+  const [examTitle, setExamTitle] = useState('Ulangan Harian Python');
+  const [examTitleEdited, setExamTitleEdited] = useState(false);
+  const [isSubmittingExam, setIsSubmittingExam] = useState(false);
+  const [submitFeedback, setSubmitFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [studentSubmissions, setStudentSubmissions] = useState<StudentSubmissionSummary[]>([]);
+  const [loadingSubmissions, setLoadingSubmissions] = useState(false);
+
+  const loadExamAndHistory = useCallback(async () => {
+    if (!isSupabaseConfigured()) return;
+    setLoadingSubmissions(true);
+    try {
+      const [cfg, subs] = await Promise.all([
+        fetchExamConfig(),
+        getStudentSubmissions(student.sessionToken),
+      ]);
+      if (cfg) {
+        setExamConfig(cfg);
+        if (!examTitleEdited && cfg.exam_title) {
+          setExamTitle(cfg.exam_title);
+        }
+      }
+      setStudentSubmissions(subs);
+    } finally {
+      setLoadingSubmissions(false);
+    }
+  }, [student.sessionToken, examTitleEdited]);
+
+  useEffect(() => {
+    loadExamAndHistory();
+  }, [loadExamAndHistory]);
+
   // Save code to local storage on change
   useEffect(() => {
     try {
-      localStorage.setItem('pysmanaba_saved_code', code);
+      localStorage.setItem(STORAGE_KEYS.SAVED_CODE, code);
     } catch {
       // ignore
     }
   }, [code]);
 
+  // Save stdin to local storage on change
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.SAVED_STDIN, stdinText);
+    } catch {
+      // ignore
+    }
+  }, [stdinText]);
+
+  const hasInputCall = /\binput\s*\(/.test(code);
+
   const handleRun = () => {
     setIsRunning(true);
     setTimeout(() => {
-      const stdinLines = stdinText.split('\n').map((s) => s.trim());
+      const stdinLines = stdinText ? stdinText.split('\n').map((s) => s.trim()) : [];
       const res = runPythonCode(code, stdinLines);
       setResult(res);
       setIsRunning(false);
     }, 100);
+  };
+
+  const handleSubmitExam = async () => {
+    setSubmitFeedback(null);
+
+    if (!code.trim()) {
+      setSubmitFeedback({
+        type: 'error',
+        message: 'Kode Python masih kosong. Tulis program Anda terlebih dahulu sebelum mengirim.',
+      });
+      return;
+    }
+
+    if (!isSupabaseConfigured()) {
+      setSubmitFeedback({
+        type: 'error',
+        message: 'Server database belum terkonfigurasi. Hubungi guru pengawas.',
+      });
+      return;
+    }
+
+    setIsSubmittingExam(true);
+    try {
+      const stdinLines = stdinText ? stdinText.split('\n').map((s) => s.trim()) : [];
+      const execResult = runPythonCode(code, stdinLines);
+      setResult(execResult);
+
+      const outputText = execResult.output.join('\n');
+      await submitPythonCode({
+        student,
+        examTitle: examTitle.trim() || examConfig?.exam_title || 'Ulangan Harian Python',
+        code,
+        stdinInput: stdinText,
+        outputText,
+        isSuccess: execResult.success,
+        errorText: execResult.error ?? null,
+        executionTimeMs: execResult.executionTimeMs,
+      });
+
+      const waktu = new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      setSubmitFeedback({
+        type: 'success',
+        message: `Jawaban berhasil dikirim ke Halaman Admin Guru pada ${waktu} atas nama ${student.name} (${student.className}).`,
+      });
+
+      const updatedSubs = await getStudentSubmissions(student.sessionToken);
+      setStudentSubmissions(updatedSubs);
+    } catch (err: any) {
+      setSubmitFeedback({
+        type: 'error',
+        message: `Gagal mengirim jawaban: ${err?.message || 'Terjadi kesalahan jaringan.'}`,
+      });
+    } finally {
+      setIsSubmittingExam(false);
+    }
   };
 
   const handleClearTerminal = () => {
@@ -208,32 +336,79 @@ export const PythonPlayground: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      
+
+      {/* Mode Ulangan Harian Banner */}
+      {examConfig?.is_exam_active && (
+        <div className="bg-emerald-50 border border-emerald-300 rounded-[28px] p-5 sm:p-6 shadow-xs">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2">
+                <span className="px-3 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-emerald-600 text-white">
+                  Mode Ulangan Harian Aktif
+                </span>
+                <span className="text-xs font-semibold text-emerald-900">
+                  Peserta: {student.name} ({student.className})
+                </span>
+              </div>
+              <h3 className="text-lg sm:text-xl font-bold text-emerald-950">
+                {examConfig.exam_title}
+              </h3>
+              {examConfig.exam_instructions && (
+                <p className="text-xs sm:text-sm text-emerald-900/90 leading-relaxed max-w-3xl">
+                  {examConfig.exam_instructions}
+                </p>
+              )}
+            </div>
+
+            <div className="w-full md:w-72 shrink-0">
+              <label className="block text-[11px] font-bold text-emerald-900 uppercase tracking-wide mb-1">
+                Judul / Nomor Soal Ulangan
+              </label>
+              <input
+                type="text"
+                value={examTitle}
+                onChange={(e) => {
+                  setExamTitle(e.target.value);
+                  setExamTitleEdited(true);
+                }}
+                placeholder="Contoh: UH 1 - Soal No. 1"
+                className="w-full px-3.5 py-2 rounded-xl bg-white border border-emerald-300 focus:border-emerald-600 text-xs sm:text-sm font-semibold text-slate-800 outline-none"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Header Banner */}
       <div className="bg-[#EFF4FA] border border-[#D7E3F8] rounded-[28px] p-6 sm:p-8">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 mb-1.5">
+            <div className="flex items-center gap-2 mb-1.5 flex-wrap">
               <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-[#0061A4] text-white">
                 Compiler & Editor Python
               </span>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#D1E4FF] text-[#001D36]">
                 Python 3 In-App Engine
               </span>
+              {hasInputCall && (
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
+                  Terdeteksi input() — isi stdin sebelum kirim
+                </span>
+              )}
             </div>
             <h2 className="text-2xl sm:text-3xl font-bold text-[#001D36]">
               Compiler & Praktik Mandiri Python
             </h2>
             <p className="text-xs sm:text-sm text-[#535F70] mt-1 max-w-2xl leading-relaxed">
-              Tulis kode Python Anda sendiri di editor di bawah ini, lalu tekan tombol <strong>Jalankan Program (Run)</strong> untuk melihat output langsung di layar aplikasi!
+              Tulis kode Python Anda di editor di bawah ini, tekan <strong>Jalankan Program (Run)</strong> untuk menguji, lalu tekan <strong>Kirim Jawaban Ulangan</strong> agar kode, inputan, dan output masuk ke Halaman Admin Guru.
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               onClick={() => setShowStdin(!showStdin)}
               className={`px-4 py-2.5 rounded-full text-xs font-semibold border transition-all active:scale-95 cursor-pointer ${
-                showStdin
+                showStdin || hasInputCall
                   ? 'bg-[#0061A4] text-white border-[#0061A4]'
                   : 'bg-white text-[#001D36] border-[#D7E3F8] hover:bg-[#D1E4FF]/40'
               }`}
@@ -243,29 +418,77 @@ export const PythonPlayground: React.FC = () => {
 
             <button
               onClick={handleRun}
-              disabled={isRunning}
-              className="px-6 py-3 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              disabled={isRunning || isSubmittingExam}
+              className="px-5 py-3 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
             >
               <Play className="w-4 h-4 fill-current" />
               <span>{isRunning ? 'Mengeksekusi...' : 'Jalankan Program (Run)'}</span>
             </button>
+
+            <button
+              onClick={handleSubmitExam}
+              disabled={isSubmittingExam || isRunning}
+              className="px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              <span>{isSubmittingExam ? 'Mengirim...' : 'Kirim Jawaban Ulangan'}</span>
+            </button>
           </div>
         </div>
 
+        {/* If exam banner hidden, still allow editing Judul Soal */}
+        {!examConfig?.is_exam_active && (
+          <div className="mt-4 pt-4 border-t border-[#D7E3F8] flex flex-col sm:flex-row sm:items-center gap-3">
+            <label className="text-xs font-bold text-[#001D36] uppercase tracking-wide shrink-0">
+              Judul / Soal Ulangan:
+            </label>
+            <input
+              type="text"
+              value={examTitle}
+              onChange={(e) => {
+                setExamTitle(e.target.value);
+                setExamTitleEdited(true);
+              }}
+              placeholder="Contoh: Ulangan Harian Python - Soal 1"
+              className="w-full sm:max-w-md px-3.5 py-2 rounded-xl bg-white border border-[#D7E3F8] focus:border-[#0061A4] text-xs sm:text-sm font-medium text-[#001D36] outline-none"
+            />
+          </div>
+        )}
+
+        {/* Submit Feedback Alert */}
+        {submitFeedback && (
+          <div
+            className={`mt-4 p-4 rounded-2xl border text-xs sm:text-sm flex items-start gap-2.5 animate-in fade-in duration-200 ${
+              submitFeedback.type === 'success'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                : 'bg-red-50 border-red-300 text-red-800'
+            }`}
+          >
+            {submitFeedback.type === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+            )}
+            <span className="font-medium">{submitFeedback.message}</span>
+          </div>
+        )}
+
         {/* Optional Stdin Bar */}
-        {showStdin && (
+        {(showStdin || hasInputCall) && (
           <div className="mt-4 p-4 rounded-2xl bg-white border border-[#D7E3F8] animate-in fade-in duration-200">
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between mb-1.5 flex-wrap gap-2">
               <label className="text-xs font-bold text-[#001D36] uppercase tracking-wide">
                 Input Standar Pengguna (untuk fungsi input()):
               </label>
-              <span className="text-[11px] text-[#535F70]">Satu baris per pemanggilan input()</span>
+              <span className="text-[11px] text-[#535F70]">
+                Satu baris per pemanggilan input() • Ikut terkirim ke Admin
+              </span>
             </div>
             <textarea
               rows={3}
               value={stdinText}
               onChange={(e) => setStdinText(e.target.value)}
-              placeholder="Ketik baris input di sini..."
+              placeholder="Ketik baris input di sini (misal: baris 1 = nama, baris 2 = nilai)..."
               className="w-full p-2.5 rounded-xl border border-slate-300 font-mono text-xs text-slate-800 outline-none focus:border-[#0061A4]"
             />
           </div>
@@ -283,6 +506,12 @@ export const PythonPlayground: React.FC = () => {
                 onClick={() => {
                   setCode(tmpl.code);
                   setResult(null);
+                  if (tmpl.code.includes('input(')) {
+                    setShowStdin(true);
+                    if (!stdinText.trim()) {
+                      setStdinText('Budi Pratama\nX-7\n90');
+                    }
+                  }
                 }}
                 className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white border border-[#D7E3F8] text-[#001D36] hover:bg-[#D1E4FF]/60 hover:border-[#0061A4] transition-all active:scale-95 cursor-pointer"
               >
@@ -295,7 +524,7 @@ export const PythonPlayground: React.FC = () => {
 
       {/* Compiler IDE Layout: Code Editor + Terminal Console */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        
+
         {/* Code Editor Panel */}
         <div className="bg-[#0F172A] border border-slate-800 rounded-[28px] overflow-hidden shadow-md">
           <div className="px-5 py-3 bg-[#1E293B] border-b border-slate-700 flex items-center justify-between">
@@ -448,6 +677,90 @@ export const PythonPlayground: React.FC = () => {
           </div>
         </div>
 
+      </div>
+
+      {/* Student's Submission History for Current Session */}
+      <div className="bg-white border border-[#D7E3F8] rounded-[28px] p-5 sm:p-6 shadow-xs">
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-2xl bg-[#D1E4FF] text-[#0061A4] flex items-center justify-center">
+              <ClipboardCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="text-sm sm:text-base font-bold text-[#001D36]">
+                Riwayat Pengiriman Ulangan Anda (Sesi Ini)
+              </h3>
+              <p className="text-xs text-[#535F70]">
+                Setiap pengiriman langsung tercatat di Halaman Admin Guru atas nama {student.name}.
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={loadExamAndHistory}
+            disabled={loadingSubmissions}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EFF4FA] hover:bg-[#D1E4FF]/60 text-xs font-semibold text-[#0061A4] transition-all cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingSubmissions ? 'animate-spin' : ''}`} />
+            <span>Segarkan Nilai</span>
+          </button>
+        </div>
+
+        {studentSubmissions.length === 0 ? (
+          <div className="text-center py-6 px-4 rounded-2xl bg-[#F8FAFD] border border-dashed border-[#D7E3F8] text-xs text-[#535F70]">
+            <FileSpreadsheet className="w-7 h-7 mx-auto mb-2 text-slate-400" />
+            Belum ada jawaban ulangan yang dikirim pada sesi ini. Tekan tombol <strong>Kirim Jawaban Ulangan</strong> di atas setelah selesai menulis kode.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {studentSubmissions.map((sub) => (
+              <div
+                key={sub.id}
+                className="p-3.5 sm:p-4 rounded-2xl bg-[#F8FAFD] border border-[#E1E8F2] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs sm:text-sm font-bold text-[#001D36]">
+                      {sub.exam_title}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        sub.is_success
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-red-100 text-red-800'
+                      }`}
+                    >
+                      {sub.is_success ? 'Eksekusi Sukses' : 'Error'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#535F70] flex items-center gap-1.5">
+                    <Clock className="w-3 h-3" />
+                    <span>
+                      Dikirim: {new Date(sub.submitted_at).toLocaleString('id-ID')}
+                    </span>
+                  </p>
+                  {sub.teacher_notes && (
+                    <p className="text-xs text-[#0061A4] bg-[#D1E4FF]/40 px-2.5 py-1 rounded-lg inline-block mt-1">
+                      Catatan Guru: {sub.teacher_notes}
+                    </p>
+                  )}
+                </div>
+
+                <div className="shrink-0 text-left sm:text-right">
+                  {sub.teacher_score !== null && sub.teacher_score !== undefined ? (
+                    <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold">
+                      Nilai Guru: {sub.teacher_score}/100
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center px-3 py-1 rounded-full bg-slate-200 text-slate-700 text-xs font-semibold">
+                      Menunggu Penilaian Guru
+                    </span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
     </div>

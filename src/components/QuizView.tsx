@@ -17,6 +17,7 @@ interface QuizViewProps {
   chapter: Chapter;
   progress?: ChapterProgress;
   onPassQuiz: (score: number) => void;
+  onQuizAttempt?: (score: number, passed: boolean) => void;
   onBackToMaterial: () => void;
   onGoToNextChapter?: () => void;
   hasNextChapter: boolean;
@@ -26,6 +27,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
   chapter,
   progress,
   onPassQuiz,
+  onQuizAttempt,
   onBackToMaterial,
   onGoToNextChapter,
   hasNextChapter,
@@ -62,7 +64,10 @@ export const QuizView: React.FC<QuizViewProps> = ({
     setCalculatedScore(score);
     setSubmitted(true);
 
-    if (score >= chapter.passingScore) {
+    const passed = score >= chapter.passingScore;
+    onQuizAttempt?.(score, passed);
+
+    if (passed) {
       // Trigger festive confetti
       try {
         confetti({
