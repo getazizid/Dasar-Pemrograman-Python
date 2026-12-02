@@ -1,363 +1,467 @@
 /**
- * In-browser lightweight Python simulator for introductory Python educational concepts.
- * Accurately handles:
- * - print() with comma-separated values and expressions
- * - variables, arithmetic (+, -, *, /, //, %, **)
- * - string concatenation & repetition
- * - logic operators (and, or, not, ==, !=, <, >, <=, >=)
- * - basic types: int, float, str, bool, list
- * - list operations: indexing, len(), append(), pop(), sum()
- * - if, elif, else indentation blocks
- * - for item in list, for i in range(...)
- * - while loops with infinite loop guards
+ * Genuine CPython 3.12 WebAssembly execution engine powered by Pyodide v0.27.5
+ * inside an isolated Web Worker with:
+ * - Full Python 3.12 standard library & syntax support (def, class, dict, set,
+ *   comprehensions, try/except, recursion, math, random, datetime, json, re, etc.)
+ * - Authentic Programiz-style interactive stdin/input() handling
+ * - Clean main.py tracebacks
+ * - Infinite-loop protection via configurable timeout & instant worker termination
  */
+
+export type PythonEngineStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 export interface ExecutionResult {
   success: boolean;
   output: string[];
+  rawOutput: string;
   error?: string;
   executionTimeMs: number;
+  needsInput?: boolean;
+  inputPrompt?: string;
 }
 
-export function runPythonCode(rawCode: string, stdinLines: string[] = []): ExecutionResult {
-  const startTime = performance.now();
-  const logs: string[] = [];
-  const inputQueue = [...stdinLines];
+export interface RunPythonOptions {
+  stdinLines?: string[];
+  interactive?: boolean;
+  timeoutMs?: number;
+}
 
-  try {
-    const lines = rawCode.split('\n');
-    const sanitizedLines: string[] = [];
+const PYODIDE_BASE_URL = 'https://cdn.jsdelivr.net/pyodide/v0.27.5/full/';
 
-    // Preprocessing: remove trailing spaces, handle empty lines and comments
-    for (let i = 0; i < lines.length; i++) {
-      let line = lines[i];
-      // strip inline comments unless inside quotes
-      const commentIdx = findCommentIndex(line);
-      if (commentIdx !== -1) {
-        line = line.substring(0, commentIdx);
-      }
-      if (line.trim().length === 0) {
-        continue;
-      }
-      sanitizedLines.push(line);
+const PYTHON_BOOTSTRAP_SCRIPT = `
+import sys
+import io
+import builtins
+import traceback
+
+class _PySmanabaNeedInput(Exception):
+    pass
+
+def _pysmanaba_exec(code, stdin_lines, interactive):
+    stdout_buf = io.StringIO()
+    stderr_buf = io.StringIO()
+    orig_stdout = sys.stdout
+    orig_stderr = sys.stderr
+    orig_input = builtins.input
+    stdin_queue = list(stdin_lines) if stdin_lines else []
+    stdin_idx = [0]
+
+    def _custom_input(prompt=None):
+        prompt_str = "" if prompt is None else str(prompt)
+        if prompt_str:
+            stdout_buf.write(prompt_str)
+        if stdin_idx[0] < len(stdin_queue):
+            val = str(stdin_queue[stdin_idx[0]])
+            stdin_idx[0] += 1
+            stdout_buf.write(val + "\\n")
+            return val
+        if interactive:
+            raise _PySmanabaNeedInput(prompt_str)
+        raise EOFError("Program membutuhkan input() tetapi kolom Input Standar (stdin) kosong atau kurang.")
+
+    sys.stdout = stdout_buf
+    sys.stderr = stderr_buf
+    builtins.input = _custom_input
+
+    exec_globals = {"__name__": "__main__"}
+
+    try:
+        compiled = compile(code, "main.py", "exec")
+        exec(compiled, exec_globals)
+        raw_out = stdout_buf.getvalue()
+        err_out = stderr_buf.getvalue()
+        if err_out:
+            raw_out = raw_out + ("\\n" if raw_out and not raw_out.endswith("\\n") else "") + err_out
+        lines = raw_out.splitlines() if raw_out else []
+        return {
+            "success": True,
+            "needsInput": False,
+            "inputPrompt": "",
+            "rawOutput": raw_out,
+            "output": lines,
+            "error": None,
+        }
+    except _PySmanabaNeedInput as need_inp:
+        prompt_str = str(need_inp)
+        raw_out = stdout_buf.getvalue()
+        if prompt_str and raw_out.endswith(prompt_str):
+            raw_out = raw_out[: len(raw_out) - len(prompt_str)]
+        lines = raw_out.splitlines() if raw_out else []
+        return {
+            "success": True,
+            "needsInput": True,
+            "inputPrompt": prompt_str,
+            "rawOutput": raw_out,
+            "output": lines,
+            "error": None,
+        }
+    except SyntaxError as syn_err:
+        raw_out = stdout_buf.getvalue()
+        err_text = "".join(traceback.format_exception_only(type(syn_err), syn_err)).rstrip()
+        return {
+            "success": False,
+            "needsInput": False,
+            "inputPrompt": "",
+            "rawOutput": raw_out,
+            "output": raw_out.splitlines() if raw_out else [],
+            "error": err_text,
+        }
+    except BaseException as exc:
+        raw_out = stdout_buf.getvalue()
+        tb_frames = traceback.extract_tb(exc.__traceback__)
+        user_frames = []
+        started = False
+        for frame in tb_frames:
+            if frame.filename == "main.py":
+                started = True
+            if started:
+                user_frames.append(frame)
+        if user_frames:
+            formatted = ["Traceback (most recent call last):\\n"]
+            formatted.extend(traceback.format_list(user_frames))
+            formatted.extend(traceback.format_exception_only(type(exc), exc))
+            err_text = "".join(formatted).rstrip()
+        else:
+            err_text = "".join(traceback.format_exception_only(type(exc), exc)).rstrip()
+        return {
+            "success": False,
+            "needsInput": False,
+            "inputPrompt": "",
+            "rawOutput": raw_out,
+            "output": raw_out.splitlines() if raw_out else [],
+            "error": err_text,
+        }
+    finally:
+        sys.stdout = orig_stdout
+        sys.stderr = orig_stderr
+        builtins.input = orig_input
+`;
+
+const WORKER_SCRIPT = `
+let pyodideInstance = null;
+let initPromise = null;
+const PY_BOOTSTRAP = ${JSON.stringify(PYTHON_BOOTSTRAP_SCRIPT)};
+
+async function ensurePyodide() {
+  if (pyodideInstance) return pyodideInstance;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    self.postMessage({ type: 'STATUS', status: 'loading' });
+    try {
+      importScripts(${JSON.stringify(PYODIDE_BASE_URL + 'pyodide.js')});
+      const py = await loadPyodide({
+        indexURL: ${JSON.stringify(PYODIDE_BASE_URL)},
+      });
+      await py.runPythonAsync(PY_BOOTSTRAP);
+      pyodideInstance = py;
+      self.postMessage({ type: 'STATUS', status: 'ready' });
+      return py;
+    } catch (err) {
+      initPromise = null;
+      const message = err && err.message ? err.message : String(err);
+      self.postMessage({ type: 'STATUS', status: 'error', error: message });
+      throw err;
+    }
+  })();
+
+  return initPromise;
+}
+
+self.onmessage = async (event) => {
+  const msg = event.data;
+  if (!msg) return;
+
+  if (msg.type === 'PRELOAD') {
+    try {
+      await ensurePyodide();
+      self.postMessage({ type: 'PRELOAD_DONE', id: msg.id, ok: true });
+    } catch (err) {
+      self.postMessage({
+        type: 'PRELOAD_DONE',
+        id: msg.id,
+        ok: false,
+        error: err && err.message ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (msg.type === 'RUN') {
+    const { id, code, stdinLines, interactive } = msg;
+    let py;
+    try {
+      py = await ensurePyodide();
+    } catch (err) {
+      self.postMessage({
+        type: 'RESULT',
+        id,
+        result: {
+          success: false,
+          output: [],
+          rawOutput: '',
+          error: 'Gagal memuat runtime CPython 3.12 (Pyodide). Periksa koneksi internet Anda: ' + (err && err.message ? err.message : String(err)),
+          executionTimeMs: 0,
+        },
+      });
+      return;
     }
 
-    if (sanitizedLines.length === 0) {
-      return {
-        success: true,
-        output: ['[Program selesai tanpa output]'],
-        executionTimeMs: Math.round(performance.now() - startTime),
-      };
+    const startTime = performance.now();
+    self.postMessage({ type: 'RUN_STARTED', id });
+
+    try {
+      const execFn = py.globals.get('_pysmanaba_exec');
+      const pyResult = execFn(code, stdinLines || [], Boolean(interactive));
+      const jsResult = pyResult.toJs({ dict_converter: Object.fromEntries });
+      pyResult.destroy();
+      execFn.destroy();
+
+      const execTime = Math.max(1, Math.round(performance.now() - startTime));
+      self.postMessage({
+        type: 'RESULT',
+        id,
+        result: {
+          success: Boolean(jsResult.success),
+          needsInput: Boolean(jsResult.needsInput),
+          inputPrompt: jsResult.inputPrompt || '',
+          rawOutput: jsResult.rawOutput || '',
+          output: Array.isArray(jsResult.output) ? Array.from(jsResult.output) : [],
+          error: jsResult.error || undefined,
+          executionTimeMs: execTime,
+        },
+      });
+    } catch (err) {
+      const execTime = Math.max(1, Math.round(performance.now() - startTime));
+      self.postMessage({
+        type: 'RESULT',
+        id,
+        result: {
+          success: false,
+          output: [],
+          rawOutput: '',
+          error: err && err.message ? err.message : String(err),
+          executionTimeMs: execTime,
+        },
+      });
+    }
+  }
+};
+`;
+
+interface PendingTask {
+  id: number;
+  resolve: (res: ExecutionResult) => void;
+  timeoutId: number | null;
+  timeoutMs: number;
+  startedAt: number;
+}
+
+let workerInstance: Worker | null = null;
+let workerBlobUrl: string | null = null;
+let engineStatus: PythonEngineStatus = 'idle';
+let taskCounter = 0;
+let activeRun: PendingTask | null = null;
+let preloadPromise: Promise<void> | null = null;
+const statusListeners = new Set<(status: PythonEngineStatus) => void>();
+
+function setEngineStatus(next: PythonEngineStatus) {
+  engineStatus = next;
+  statusListeners.forEach((cb) => {
+    try {
+      cb(next);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function getEngineStatus(): PythonEngineStatus {
+  return engineStatus;
+}
+
+export function subscribeEngineStatus(
+  listener: (status: PythonEngineStatus) => void
+): () => void {
+  statusListeners.add(listener);
+  listener(engineStatus);
+  return () => {
+    statusListeners.delete(listener);
+  };
+}
+
+function destroyWorker() {
+  if (workerInstance) {
+    workerInstance.terminate();
+    workerInstance = null;
+  }
+  if (workerBlobUrl) {
+    URL.revokeObjectURL(workerBlobUrl);
+    workerBlobUrl = null;
+  }
+  preloadPromise = null;
+  setEngineStatus('idle');
+}
+
+function getOrCreateWorker(): Worker {
+  if (workerInstance) return workerInstance;
+
+  const blob = new Blob([WORKER_SCRIPT], { type: 'application/javascript' });
+  workerBlobUrl = URL.createObjectURL(blob);
+  const worker = new Worker(workerBlobUrl);
+
+  worker.onmessage = (event: MessageEvent) => {
+    const msg = event.data;
+    if (!msg) return;
+
+    if (msg.type === 'STATUS') {
+      setEngineStatus(msg.status as PythonEngineStatus);
+      return;
     }
 
-    // Convert Python code structure into executable JavaScript within a sandboxed context
-    const jsCode = transpilePythonToJs(sanitizedLines);
-
-    // Context environment
-    const context: Record<string, any> = {
-      _logs: logs,
-      print: (...args: any[]) => {
-        const line = args
-          .map((arg) => {
-            if (typeof arg === 'boolean') return arg ? 'True' : 'False';
-            if (arg === null || arg === undefined) return 'None';
-            if (Array.isArray(arg)) {
-              return (
-                '[' +
-                arg
-                  .map((item) =>
-                    typeof item === 'string' ? `'${item}'` : typeof item === 'boolean' ? (item ? 'True' : 'False') : String(item)
-                  )
-                  .join(', ') +
-                ']'
-              );
-            }
-            return String(arg);
-          })
-          .join(' ');
-        logs.push(line);
-      },
-      input: (promptText?: any) => {
-        if (promptText !== undefined && promptText !== null) {
-          logs.push(String(promptText));
-        }
-        if (inputQueue.length > 0) {
-          const val = inputQueue.shift()!;
-          logs.push(`[Input terbaca: ${val}]`);
-          return val;
-        }
-        return '';
-      },
-      range: (a: number, b?: number, c?: number) => {
-        let start = 0;
-        let stop = a;
-        let step = 1;
-        if (b !== undefined) {
-          start = a;
-          stop = b;
-          if (c !== undefined) step = c;
-        }
-        if (step === 0) throw new Error('ValueError: range() arg 3 must not be zero');
-        const res: number[] = [];
-        if (step > 0) {
-          for (let i = start; i < stop; i += step) res.push(i);
-        } else {
-          for (let i = start; i > stop; i += step) res.push(i);
-        }
-        return res;
-      },
-      len: (obj: any) => {
-        if (obj === null || obj === undefined) return 0;
-        return obj.length ?? 0;
-      },
-      sum: (list: any[]) => {
-        if (!Array.isArray(list)) throw new Error('TypeError: sum() expects an iterable');
-        return list.reduce((acc, curr) => acc + (Number(curr) || 0), 0);
-      },
-      max: (...args: any[]) => {
-        const items = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-        return Math.max(...items);
-      },
-      min: (...args: any[]) => {
-        const items = args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-        return Math.min(...items);
-      },
-      abs: (x: number) => Math.abs(x),
-      round: (x: number, n: number = 0) => {
-        const factor = Math.pow(10, n);
-        return Math.round(x * factor) / factor;
-      },
-      pow: (x: number, y: number) => Math.pow(x, y),
-      type: (x: any) => {
-        if (typeof x === 'number') return Number.isInteger(x) ? "<class 'int'>" : "<class 'float'>";
-        if (typeof x === 'string') return "<class 'str'>";
-        if (typeof x === 'boolean') return "<class 'bool'>";
-        if (Array.isArray(x)) return "<class 'list'>";
-        return `<class '${typeof x}'>`;
-      },
-      int: (x: any) => {
-        const val = parseInt(x, 10);
-        if (isNaN(val)) throw new Error(`ValueError: invalid literal for int(): '${x}'`);
-        return val;
-      },
-      float: (x: any) => {
-        const val = parseFloat(x);
-        if (isNaN(val)) throw new Error(`ValueError: could not convert string to float: '${x}'`);
-        return val;
-      },
-      str: (x: any) => (typeof x === 'boolean' ? (x ? 'True' : 'False') : String(x)),
-      bool: (x: any) => Boolean(x),
-      True: true,
-      False: false,
-      None: null,
-    };
-
-    // Helper to augment array with python methods like .append()
-    const arrayHelper = `
-      function _pyList(arr) {
-        if (!arr._hasPyMethods) {
-          arr.append = function(val) { this.push(val); };
-          arr.pop = function(idx) { 
-            if (idx === undefined) return Array.prototype.pop.call(this);
-            return this.splice(idx, 1)[0]; 
-          };
-          arr.insert = function(idx, val) { this.splice(idx, 0, val); };
-          arr.remove = function(val) {
-            const i = this.indexOf(val);
-            if (i !== -1) this.splice(i, 1);
-            else throw new Error("ValueError: list.remove(x): x not in list");
-          };
-          arr._hasPyMethods = true;
-        }
-        return arr;
-      }
-    `;
-
-    // Execute with limited time guard
-    const fn = new Function(
-      '__ctx',
-      `
-      with (__ctx) {
-        ${arrayHelper}
-        let __loopCount = 0;
-        function __guard() {
-          __loopCount++;
-          if (__loopCount > 10000) {
-            throw new Error("RuntimeError: Perulangan melewati batas aman (potensi infinite loop)!");
+    if (msg.type === 'RUN_STARTED' && activeRun && activeRun.id === msg.id) {
+      activeRun.startedAt = performance.now();
+      if (activeRun.timeoutMs > 0) {
+        activeRun.timeoutId = window.setTimeout(() => {
+          if (activeRun && activeRun.id === msg.id) {
+            const elapsed = Math.round(performance.now() - activeRun.startedAt);
+            const resolver = activeRun.resolve;
+            activeRun = null;
+            destroyWorker();
+            resolver({
+              success: false,
+              output: [],
+              rawOutput: '',
+              error:
+                'TimeoutError: Program dihentikan otomatis karena berjalan lebih dari 10 detik (kemungkinan infinite loop / perulangan tak terbatas).',
+              executionTimeMs: elapsed,
+            });
           }
-        }
-        ${jsCode}
+        }, activeRun.timeoutMs);
       }
-    `
-    );
+      return;
+    }
 
-    fn(context);
+    if (msg.type === 'RESULT' && activeRun && activeRun.id === msg.id) {
+      if (activeRun.timeoutId !== null) {
+        window.clearTimeout(activeRun.timeoutId);
+      }
+      const resolver = activeRun.resolve;
+      activeRun = null;
+      resolver(msg.result as ExecutionResult);
+    }
+  };
 
-    const execTime = Math.round(performance.now() - startTime);
+  worker.onerror = (err) => {
+    setEngineStatus('error');
+    if (activeRun) {
+      if (activeRun.timeoutId !== null) {
+        window.clearTimeout(activeRun.timeoutId);
+      }
+      const resolver = activeRun.resolve;
+      activeRun = null;
+      destroyWorker();
+      resolver({
+        success: false,
+        output: [],
+        rawOutput: '',
+        error: `WorkerError: ${err?.message || 'Gagal menjalankan Python Web Worker.'}`,
+        executionTimeMs: 0,
+      });
+    } else {
+      destroyWorker();
+    }
+  };
+
+  workerInstance = worker;
+  return worker;
+}
+
+export function preloadPythonEngine(): Promise<void> {
+  if (engineStatus === 'ready') return Promise.resolve();
+  if (preloadPromise) return preloadPromise;
+
+  preloadPromise = new Promise<void>((resolve) => {
+    try {
+      const worker = getOrCreateWorker();
+      const id = ++taskCounter;
+      const onMsg = (event: MessageEvent) => {
+        if (event.data?.type === 'PRELOAD_DONE' && event.data?.id === id) {
+          worker.removeEventListener('message', onMsg);
+          resolve();
+        }
+      };
+      worker.addEventListener('message', onMsg);
+      worker.postMessage({ type: 'PRELOAD', id });
+    } catch {
+      resolve();
+    }
+  });
+
+  return preloadPromise;
+}
+
+export function stopPythonExecution(): void {
+  if (activeRun) {
+    if (activeRun.timeoutId !== null) {
+      window.clearTimeout(activeRun.timeoutId);
+    }
+    const elapsed = activeRun.startedAt
+      ? Math.round(performance.now() - activeRun.startedAt)
+      : 0;
+    const resolver = activeRun.resolve;
+    activeRun = null;
+    destroyWorker();
+    resolver({
+      success: false,
+      output: [],
+      rawOutput: '',
+      error: 'Eksekusi dihentikan oleh pengguna.',
+      executionTimeMs: elapsed,
+    });
+  } else {
+    destroyWorker();
+  }
+}
+
+export async function runPythonCodeAsync(
+  rawCode: string,
+  options: RunPythonOptions = {}
+): Promise<ExecutionResult> {
+  const { stdinLines = [], interactive = false, timeoutMs = 10000 } = options;
+
+  if (!rawCode || !rawCode.trim()) {
     return {
       success: true,
-      output: logs.length > 0 ? logs : ['[Program selesai dieksekusi dengan baik, tidak ada teks dicetak.]'],
-      executionTimeMs: execTime,
-    };
-  } catch (err: any) {
-    const execTime = Math.round(performance.now() - startTime);
-    return {
-      success: false,
-      output: logs,
-      error: cleanErrorMessage(err?.message || String(err)),
-      executionTimeMs: execTime,
+      output: ['[Program selesai tanpa output]'],
+      rawOutput: '',
+      executionTimeMs: 0,
     };
   }
-}
 
-function findCommentIndex(line: string): number {
-  let inSingleQuote = false;
-  let inDoubleQuote = false;
-  for (let i = 0; i < line.length; i++) {
-    const char = line[i];
-    if (char === "'" && !inDoubleQuote) inSingleQuote = !inSingleQuote;
-    else if (char === '"' && !inSingleQuote) inDoubleQuote = !inDoubleQuote;
-    else if (char === '#' && !inSingleQuote && !inDoubleQuote) {
-      return i;
-    }
-  }
-  return -1;
-}
-
-function cleanErrorMessage(msg: string): string {
-  if (msg.includes('is not defined')) {
-    const match = msg.match(/(\w+) is not defined/);
-    if (match) return `NameError: nama '${match[1]}' belum didefinisikan sebelumnya.`;
-  }
-  if (msg.includes('Unexpected identifier') || msg.includes('Unexpected token')) {
-    return `SyntaxError: Terdapat kesalahan penulisan sintaks Python. Periksa tanda titik dua (:), tanda petik, kurung, atau indentasi.`;
-  }
-  return msg;
-}
-
-/**
- * Transpiles simple Python control flow, assignments, operators, and loops to JS
- */
-function transpilePythonToJs(lines: string[]): string {
-  const outputLines: string[] = [];
-  const indentStack: number[] = [0];
-
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i];
-    const indent = getIndentLevel(rawLine);
-    const trimmed = rawLine.trim();
-
-    // Check indent level drop
-    while (indentStack.length > 1 && indent < indentStack[indentStack.length - 1]) {
-      indentStack.pop();
-      outputLines.push('}');
-    }
-
-    // Process line
-    if (trimmed.startsWith('if ') && trimmed.endsWith(':')) {
-      const cond = convertPyExprToJs(trimmed.slice(3, -1).trim());
-      outputLines.push(`if (${cond}) {`);
-      indentStack.push(indent + 1);
-    } else if (trimmed.startsWith('elif ') && trimmed.endsWith(':')) {
-      // close previous block
-      outputLines.push('} else if (' + convertPyExprToJs(trimmed.slice(5, -1).trim()) + ') {');
-    } else if (trimmed === 'else:') {
-      outputLines.push('} else {');
-    } else if (trimmed.startsWith('for ') && trimmed.endsWith(':')) {
-      // Format: for x in iterable:
-      const forContent = trimmed.slice(4, -1).trim();
-      const inIdx = forContent.indexOf(' in ');
-      if (inIdx !== -1) {
-        const itemVar = forContent.substring(0, inIdx).trim();
-        const iterExpr = convertPyExprToJs(forContent.substring(inIdx + 4).trim());
-        outputLines.push(`for (let ${itemVar} of ${iterExpr}) { __guard();`);
-        indentStack.push(indent + 1);
-      } else {
-        throw new Error(`SyntaxError: Sintaks for loop tidak valid '${trimmed}'`);
-      }
-    } else if (trimmed.startsWith('while ') && trimmed.endsWith(':')) {
-      const cond = convertPyExprToJs(trimmed.slice(6, -1).trim());
-      outputLines.push(`while (${cond}) { __guard();`);
-      indentStack.push(indent + 1);
-    } else {
-      // Normal statement: assignment, print, method call, break, continue
-      if (trimmed === 'break' || trimmed === 'continue') {
-        outputLines.push(trimmed + ';');
-      } else {
-        const converted = convertStatement(trimmed);
-        outputLines.push(converted + ';');
-      }
-    }
+  // Cancel any previous running task cleanly
+  if (activeRun) {
+    stopPythonExecution();
   }
 
-  // Close remaining blocks
-  while (indentStack.length > 1) {
-    indentStack.pop();
-    outputLines.push('}');
-  }
+  return new Promise<ExecutionResult>((resolve) => {
+    const worker = getOrCreateWorker();
+    const id = ++taskCounter;
 
-  return outputLines.join('\n');
-}
+    activeRun = {
+      id,
+      resolve,
+      timeoutId: null,
+      timeoutMs,
+      startedAt: 0,
+    };
 
-function getIndentLevel(line: string): number {
-  let count = 0;
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] === ' ') count++;
-    else if (line[i] === '\t') count += 4;
-    else break;
-  }
-  return count;
-}
-
-function convertStatement(stmt: string): string {
-  // Check for assignment: var = expr, var += expr, etc.
-  const assignMatch = stmt.match(/^([a-zA-Z_]\w*)(\s*(\+=|-=|\*=|\/=|%=|=)\s*)(.+)$/);
-  if (assignMatch) {
-    const varName = assignMatch[1];
-    const op = assignMatch[3];
-    let valExpr = convertPyExprToJs(assignMatch[4]);
-
-    // If it's assigning an array literal, wrap in _pyList()
-    if (valExpr.startsWith('[') && valExpr.endsWith(']')) {
-      valExpr = `_pyList(${valExpr})`;
-    }
-
-    if (op === '=') {
-      return `if (typeof ${varName} === 'undefined') { var ${varName} = ${valExpr}; } else { ${varName} = ${valExpr}; }`;
-    } else {
-      return `${varName} ${op} ${valExpr}`;
-    }
-  }
-
-  // Index assignment: my_list[0] = 99
-  const indexAssignMatch = stmt.match(/^([a-zA-Z_]\w*\[[^\]]+\])\s*=\s*(.+)$/);
-  if (indexAssignMatch) {
-    const target = indexAssignMatch[1];
-    const val = convertPyExprToJs(indexAssignMatch[2]);
-    return `${target} = ${val}`;
-  }
-
-  return convertPyExprToJs(stmt);
-}
-
-function convertPyExprToJs(expr: string): string {
-  let js = expr;
-
-  // Replace Python keywords and operators
-  // Python power ** -> ** (already JS)
-  // Python integer division //
-  js = js.replace(/(\S+)\s*\/\/\s*(\S+)/g, 'Math.floor($1 / $2)');
-
-  // Python logical operators with word boundaries
-  js = js.replace(/\band\b/g, '&&');
-  js = js.replace(/\bor\b/g, '||');
-  js = js.replace(/\bnot\s+/g, '!');
-  js = js.replace(/\bTrue\b/g, 'true');
-  js = js.replace(/\bFalse\b/g, 'false');
-  js = js.replace(/\bNone\b/g, 'null');
-
-  // Handle negative index like list[-1] -> list[list.length - 1]
-  js = js.replace(/([a-zA-Z_]\w*)\[-(\d+)\]/g, '$1[$1.length - $2]');
-
-  return js;
+    worker.postMessage({
+      type: 'RUN',
+      id,
+      code: rawCode,
+      stdinLines,
+      interactive,
+    });
+  });
 }

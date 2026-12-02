@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Chapter, CodeExample } from '../types';
-import { runPythonCode, ExecutionResult } from '../utils/pythonRunner';
+import { runPythonCodeAsync, ExecutionResult } from '../utils/pythonRunner';
 import {
   BookOpen,
   Play,
@@ -164,13 +164,14 @@ const EmbeddedCodeRunner: React.FC<EmbeddedCodeRunnerProps> = ({ example }) => {
   const [result, setResult] = useState<ExecutionResult | null>(null);
   const [isRunning, setIsRunning] = useState(false);
 
-  const handleRun = () => {
+  const handleRun = async () => {
     setIsRunning(true);
-    setTimeout(() => {
-      const res = runPythonCode(code);
+    try {
+      const res = await runPythonCodeAsync(code, { interactive: false, timeoutMs: 10000 });
       setResult(res);
+    } finally {
       setIsRunning(false);
-    }, 150);
+    }
   };
 
   const handleReset = () => {
@@ -235,20 +236,18 @@ const EmbeddedCodeRunner: React.FC<EmbeddedCodeRunnerProps> = ({ example }) => {
           </div>
 
           {result.success ? (
-            <div className="space-y-1 text-slate-200">
-              {result.output.map((line, lIdx) => (
-                <div key={lIdx} className="flex items-start gap-2">
-                  <span className="text-sky-400 select-none">&gt;</span>
-                  <span className="whitespace-pre-wrap">{line}</span>
-                </div>
-              ))}
-            </div>
+            <pre className="selectable-text text-slate-200 font-mono whitespace-pre-wrap break-words leading-relaxed">
+              {result.rawOutput || '[Program selesai tanpa output]'}
+            </pre>
           ) : (
             <div className="p-2.5 rounded-lg bg-red-950/50 border border-red-800 text-red-300 space-y-1">
               <p className="font-bold flex items-center gap-1 text-red-400">
                 <span>Terjadi Kesalahan (Runtime / Syntax):</span>
               </p>
-              <p className="text-red-200 whitespace-pre-wrap">{result.error}</p>
+              {result.rawOutput && (
+                <pre className="text-slate-200 whitespace-pre-wrap">{result.rawOutput}</pre>
+              )}
+              <pre className="text-red-200 whitespace-pre-wrap">{result.error}</pre>
             </div>
           )}
         </div>

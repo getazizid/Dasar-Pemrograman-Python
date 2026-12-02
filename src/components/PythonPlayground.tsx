@@ -1,5 +1,12 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { runPythonCode, ExecutionResult } from '../utils/pythonRunner';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  runPythonCodeAsync,
+  preloadPythonEngine,
+  subscribeEngineStatus,
+  stopPythonExecution,
+  ExecutionResult,
+  PythonEngineStatus,
+} from '../utils/pythonRunner';
 import { ExamConfig, Student, StudentSubmissionSummary } from '../types';
 import {
   fetchExamConfig,
@@ -10,6 +17,7 @@ import {
 import { STORAGE_KEYS } from '../utils/sessionStorage';
 import {
   Play,
+  Square,
   RotateCcw,
   Trash2,
   Terminal,
@@ -202,6 +210,27 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
   const [studentSubmissions, setStudentSubmissions] = useState<StudentSubmissionSummary[]>([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
 
+  // Real CPython engine status & Programiz-style interactive terminal input state
+  const [engineStatus, setEngineStatus] = useState<PythonEngineStatus>('idle');
+  const [interactiveStdin, setInteractiveStdin] = useState<string[]>([]);
+  const [pendingInputPrompt, setPendingInputPrompt] = useState<string | null>(null);
+  const [terminalInputValue, setTerminalInputValue] = useState('');
+  const terminalInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const unsubscribe = subscribeEngineStatus(setEngineStatus);
+    preloadPythonEngine();
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (pendingInputPrompt !== null) {
+      requestAnimationFrame(() => {
+        terminalInputRef.current?.focus();
+      });
+    }
+  }, [pendingInputPrompt]);
+
   useEffect(() => {
     if (initialExamConfig) {
       setExamConfig(initialExamConfig);
@@ -262,18 +291,59 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
   const hasInputCall = /\binput\s*\(/.test(code);
 
-  const handleRun = () => {
+  const executeWithInteractiveLoop = async (stdinLines: string[]) => {
     setIsRunning(true);
-    setTimeout(() => {
-      const stdinLines = stdinText ? stdinText.split('\n').map((s) => s.trim()) : [];
-      const res = runPythonCode(code, stdinLines);
+    setPendingInputPrompt(null);
+    try {
+      const res = await runPythonCodeAsync(code, {
+        stdinLines,
+        interactive: true,
+        timeoutMs: 10000,
+      });
       setResult(res);
+      if (res.needsInput) {
+        setPendingInputPrompt(res.inputPrompt ?? '');
+        setTerminalInputValue('');
+      } else {
+        setPendingInputPrompt(null);
+      }
+    } finally {
       setIsRunning(false);
-    }, 100);
+    }
+  };
+
+  const handleRun = async () => {
+    const presetLines = stdinText.trim().length > 0
+      ? stdinText.split('\n')
+      : [];
+    setInteractiveStdin(presetLines);
+    await executeWithInteractiveLoop(presetLines);
+  };
+
+  const handleStop = () => {
+    stopPythonExecution();
+    setPendingInputPrompt(null);
+    setIsRunning(false);
+  };
+
+  const handleSubmitTerminalInput = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pendingInputPrompt === null || isRunning) return;
+    const nextStdin = [...interactiveStdin, terminalInputValue];
+    setInteractiveStdin(nextStdin);
+    setStdinText(nextStdin.join('\n'));
+    setTerminalInputValue('');
+    await executeWithInteractiveLoop(nextStdin);
+  };
+
+  const handleCancelTerminalInput = () => {
+    setPendingInputPrompt(null);
+    setTerminalInputValue('');
   };
 
   const handleSubmitExam = async () => {
     setSubmitFeedback(null);
+    setPendingInputPrompt(null);
 
     if (!code.trim()) {
       setSubmitFeedback({
@@ -293,11 +363,15 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
     setIsSubmittingExam(true);
     try {
-      const stdinLines = stdinText ? stdinText.split('\n').map((s) => s.trim()) : [];
-      const execResult = runPythonCode(code, stdinLines);
+      const stdinLines = stdinText.length > 0 ? stdinText.split('\n') : [];
+      const execResult = await runPythonCodeAsync(code, {
+        stdinLines,
+        interactive: false,
+        timeoutMs: 10000,
+      });
       setResult(execResult);
 
-      const outputText = execResult.output.join('\n');
+      const outputText = execResult.rawOutput || execResult.output.join('\n');
       await submitPythonCode({
         student,
         examTitle: examTitle.trim() || examConfig?.exam_title || 'Ulangan Harian Python',
@@ -334,6 +408,8 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
   const handleClearTerminal = () => {
     setResult(null);
+    setPendingInputPrompt(null);
+    setTerminalInputValue('');
   };
 
   const handleCopyCode = () => {
@@ -352,11 +428,64 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // Keyboard shortcut Ctrl+Enter or Cmd+Enter to run
+  // Python editor ergonomics: Ctrl+Enter run, Tab/Shift+Tab indent, Enter auto-indent
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const target = e.currentTarget;
+
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();
       handleRun();
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+
+      if (e.shiftKey) {
+        const lineStart = code.lastIndexOf('\n', start - 1) + 1;
+        const lineText = code.slice(lineStart, end);
+        const match = lineText.match(/^ {1,4}/);
+        if (match) {
+          const removeLen = match[0].length;
+          const nextCode =
+            code.slice(0, lineStart) + code.slice(lineStart + removeLen);
+          setCode(nextCode);
+          requestAnimationFrame(() => {
+            target.selectionStart = Math.max(lineStart, start - removeLen);
+            target.selectionEnd = Math.max(lineStart, end - removeLen);
+          });
+        }
+      } else {
+        const nextCode = code.slice(0, start) + '    ' + code.slice(end);
+        setCode(nextCode);
+        requestAnimationFrame(() => {
+          target.selectionStart = target.selectionEnd = start + 4;
+        });
+      }
+      return;
+    }
+
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const start = target.selectionStart;
+      const end = target.selectionEnd;
+      const lineStart = code.lastIndexOf('\n', start - 1) + 1;
+      const currentLine = code.slice(lineStart, start);
+      const indentMatch = currentLine.match(/^\s*/);
+      let nextIndent = indentMatch ? indentMatch[0] : '';
+      if (currentLine.trim().endsWith(':')) {
+        nextIndent += '    ';
+      }
+      if (nextIndent.length > 0) {
+        e.preventDefault();
+        const insert = '\n' + nextIndent;
+        const nextCode = code.slice(0, start) + insert + code.slice(end);
+        setCode(nextCode);
+        requestAnimationFrame(() => {
+          target.selectionStart = target.selectionEnd = start + insert.length;
+        });
+      }
     }
   };
 
@@ -415,12 +544,37 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
               <span className="px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-[#0061A4] text-white">
                 Compiler & Editor Python
               </span>
-              <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-[#D1E4FF] text-[#001D36]">
-                Python 3 In-App Engine
+              <span
+                className={`text-xs font-semibold px-2.5 py-0.5 rounded-full flex items-center gap-1.5 ${
+                  engineStatus === 'ready'
+                    ? 'bg-emerald-100 text-emerald-900'
+                    : engineStatus === 'error'
+                    ? 'bg-red-100 text-red-800'
+                    : 'bg-[#D1E4FF] text-[#001D36]'
+                }`}
+              >
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    engineStatus === 'ready'
+                      ? 'bg-emerald-500'
+                      : engineStatus === 'error'
+                      ? 'bg-red-500'
+                      : 'bg-[#0061A4] animate-pulse'
+                  }`}
+                />
+                <span>
+                  {engineStatus === 'ready'
+                    ? 'Python 3.12 (CPython)'
+                    : engineStatus === 'loading'
+                    ? 'Memuat CPython 3.12...'
+                    : engineStatus === 'error'
+                    ? 'Gagal memuat engine'
+                    : 'Menyiapkan CPython 3.12'}
+                </span>
               </span>
               {hasInputCall && (
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300">
-                  Terdeteksi input() — isi stdin sebelum kirim
+                  Terdeteksi input() — bisa ketik langsung di terminal atau isi stdin
                 </span>
               )}
             </div>
@@ -444,14 +598,26 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
               <span>{showStdin ? 'Sembunyikan Stdin' : 'Input Standar (stdin)'}</span>
             </button>
 
-            <button
-              onClick={handleRun}
-              disabled={isRunning || isSubmittingExam}
-              className="px-5 py-3 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
-            >
-              <Play className="w-4 h-4 fill-current" />
-              <span>{isRunning ? 'Mengeksekusi...' : 'Jalankan Program (Run)'}</span>
-            </button>
+            {isRunning ? (
+              <button
+                onClick={handleStop}
+                className="px-5 py-3 rounded-full bg-red-600 hover:bg-red-700 text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer"
+              >
+                <Square className="w-4 h-4 fill-current" />
+                <span>
+                  {engineStatus === 'loading' ? 'Batal Muat' : 'Hentikan (Stop)'}
+                </span>
+              </button>
+            ) : (
+              <button
+                onClick={handleRun}
+                disabled={isSubmittingExam}
+                className="px-5 py-3 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              >
+                <Play className="w-4 h-4 fill-current" />
+                <span>Jalankan Program (Run)</span>
+              </button>
+            )}
 
             <button
               onClick={handleSubmitExam}
@@ -660,8 +826,17 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
             </div>
           </div>
 
-          <div className="p-5 flex-1 font-mono text-xs sm:text-sm text-slate-200 overflow-y-auto space-y-2">
-            {!result ? (
+          <div className="p-5 flex-1 font-mono text-xs sm:text-sm text-slate-200 overflow-y-auto space-y-3">
+            {isRunning && !result ? (
+              <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 py-20">
+                <RefreshCw className="w-10 h-10 mb-3 animate-spin text-sky-400" />
+                <p className="text-xs font-semibold text-slate-300">
+                  {engineStatus === 'loading'
+                    ? 'Memuat runtime CPython 3.12 (pertama kali)...'
+                    : 'Mengeksekusi kode Python...'}
+                </p>
+              </div>
+            ) : !result ? (
               <div className="h-full flex flex-col items-center justify-center text-center text-slate-500 py-20">
                 <Terminal className="w-12 h-12 mb-3 opacity-40 text-sky-400" />
                 <p className="text-xs font-semibold text-slate-400">Konsol Siap Mengeksekusi</p>
@@ -669,41 +844,109 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
                   Tulis kode Python Anda di editor sebelah kiri, lalu klik tombol "Jalankan Program (Run)".
                 </p>
               </div>
-            ) : result.success ? (
-              <div className="space-y-1.5">
-                <div className="text-[11px] text-emerald-400 pb-1.5 border-b border-slate-800 flex items-center justify-between">
+            ) : (
+              <div className="space-y-3">
+                <div
+                  className={`text-[11px] pb-1.5 border-b border-slate-800 flex items-center justify-between ${
+                    pendingInputPrompt !== null
+                      ? 'text-amber-300'
+                      : result.success
+                      ? 'text-emerald-400'
+                      : 'text-red-400'
+                  }`}
+                >
                   <span className="flex items-center gap-1.5 font-bold">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 inline-block animate-pulse" />
-                    <span>Eksekusi Berhasil (Status: 0):</span>
+                    <span
+                      className={`w-2 h-2 rounded-full inline-block ${
+                        pendingInputPrompt !== null
+                          ? 'bg-amber-400 animate-pulse'
+                          : result.success
+                          ? 'bg-emerald-400'
+                          : 'bg-red-400'
+                      }`}
+                    />
+                    <span>
+                      {pendingInputPrompt !== null
+                        ? 'Menunggu Input Pengguna (input()):'
+                        : result.success
+                        ? 'Eksekusi Berhasil (CPython 3.12):'
+                        : 'Eksekusi Berhenti dengan Error:'}
+                    </span>
                   </span>
                   <span className="text-slate-400 font-mono">{result.executionTimeMs} ms</span>
                 </div>
-                {result.output.map((line, idx) => (
-                  <div key={idx} className="flex items-start gap-2 text-slate-100">
-                    <span className="text-sky-400 select-none">&gt;&gt;&gt;</span>
-                    <span className="whitespace-pre-wrap">{line}</span>
+
+                {result.rawOutput ? (
+                  <pre className="selectable-text font-mono text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
+                    {result.rawOutput}
+                  </pre>
+                ) : (
+                  result.success &&
+                  pendingInputPrompt === null && (
+                    <p className="text-xs text-slate-400 italic">
+                      [Program selesai dieksekusi dengan baik, tidak ada teks dicetak.]
+                    </p>
+                  )
+                )}
+
+                {pendingInputPrompt !== null && (
+                  <form
+                    onSubmit={handleSubmitTerminalInput}
+                    className="p-3 rounded-xl bg-[#162038] border border-sky-500/40 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      {pendingInputPrompt && (
+                        <span className="text-amber-300 font-mono text-xs sm:text-sm whitespace-pre-wrap">
+                          {pendingInputPrompt}
+                        </span>
+                      )}
+                      <input
+                        ref={terminalInputRef}
+                        type="text"
+                        value={terminalInputValue}
+                        onChange={(e) => setTerminalInputValue(e.target.value)}
+                        placeholder="Ketik input lalu tekan Enter..."
+                        disabled={isRunning}
+                        className="flex-1 min-w-[160px] bg-[#090D16] border border-slate-700 focus:border-sky-400 rounded-lg px-3 py-1.5 text-emerald-300 font-mono text-xs sm:text-sm outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCancelTerminalInput}
+                        className="px-3 py-1 rounded-full text-[11px] font-semibold text-slate-300 hover:bg-slate-700 cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={isRunning}
+                        className="px-4 py-1 rounded-full bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                      >
+                        Kirim Input (Enter)
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {!result.success && result.error && (
+                  <div className="p-4 rounded-xl bg-red-950/70 border border-red-800 text-red-200 space-y-2">
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-red-400 uppercase tracking-wide">
+                      <span>Traceback / Error Python:</span>
+                    </div>
+                    <pre className="selectable-text text-xs text-red-300 font-mono whitespace-pre-wrap leading-relaxed">
+                      {result.error}
+                    </pre>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="p-4 rounded-xl bg-red-950/70 border border-red-800 text-red-200 space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-red-400 uppercase tracking-wide">
-                  <span>Diagnostik Kesalahan (Traceback / SyntaxError):</span>
-                </div>
-                <pre className="text-xs text-red-300 font-mono whitespace-pre-wrap leading-relaxed">
-                  {result.error}
-                </pre>
-                <p className="text-[11px] text-slate-400 pt-2 border-t border-red-900/50">
-                  Periksa: tanda titik dua (:), tanda petik string ("..."), indentasi 4 spasi, atau penamaan variabel.
-                </p>
+                )}
               </div>
             )}
           </div>
 
           {/* Quick info footer */}
-          <div className="px-5 py-2.5 bg-[#090E1F] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-            <span>SMAN 1 Batu Online Compiler</span>
-            <span>print(), input(), type(), len(), range(), sum(), list[], if, for, while</span>
+          <div className="px-5 py-2.5 bg-[#090E1F] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between flex-wrap gap-2">
+            <span>SMAN 1 Batu Online Compiler • CPython 3.12</span>
+            <span>Mendukung penuh: def, class, dict, set, try/except, math, random, dll.</span>
           </div>
         </div>
 

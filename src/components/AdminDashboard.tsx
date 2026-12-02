@@ -16,7 +16,7 @@ import {
   adminVerifyPin,
   isSupabaseConfigured,
 } from '../services/supabaseApi';
-import { runPythonCode, ExecutionResult } from '../utils/pythonRunner';
+import { runPythonCodeAsync, ExecutionResult } from '../utils/pythonRunner';
 import {
   Shield,
   Lock,
@@ -118,6 +118,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [adminTestStdin, setAdminTestStdin] = useState('');
   const [adminTestResult, setAdminTestResult] =
     useState<ExecutionResult | null>(null);
+  const [isRunningAdminTest, setIsRunningAdminTest] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   // Session Detail Modal
@@ -363,13 +364,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleRunAdminTest = () => {
+  const handleRunAdminTest = async () => {
     if (!inspectingSubmission) return;
-    const lines = adminTestStdin
-      ? adminTestStdin.split('\n').map((s) => s.trim())
-      : [];
-    const res = runPythonCode(inspectingSubmission.code, lines);
-    setAdminTestResult(res);
+    setIsRunningAdminTest(true);
+    try {
+      const lines = adminTestStdin ? adminTestStdin.split('\n') : [];
+      const res = await runPythonCodeAsync(inspectingSubmission.code, {
+        stdinLines: lines,
+        interactive: false,
+        timeoutMs: 10000,
+      });
+      setAdminTestResult(res);
+    } finally {
+      setIsRunningAdminTest(false);
+    }
   };
 
   const handleDeleteSubmission = async (sub: CodeSubmissionRecord) => {
@@ -1541,10 +1549,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="button"
                   onClick={handleRunAdminTest}
-                  className="px-4 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  disabled={isRunningAdminTest}
+                  className="px-4 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Jalankan Uji Ulang</span>
+                  <span>{isRunningAdminTest ? 'Menjalankan...' : 'Jalankan Uji Ulang'}</span>
                 </button>
               </div>
               <textarea
@@ -1555,10 +1564,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="w-full p-2.5 rounded-xl bg-white border border-slate-300 font-mono text-xs outline-none"
               />
               {adminTestResult && (
-                <div className="p-3 rounded-xl bg-[#0B132B] text-slate-100 font-mono text-xs whitespace-pre-wrap">
-                  {adminTestResult.success
-                    ? adminTestResult.output.join('\n')
-                    : adminTestResult.error}
+                <div className="p-3 rounded-xl bg-[#0B132B] text-slate-100 font-mono text-xs whitespace-pre-wrap space-y-2">
+                  {adminTestResult.rawOutput && (
+                    <pre className="whitespace-pre-wrap">{adminTestResult.rawOutput}</pre>
+                  )}
+                  {!adminTestResult.success && adminTestResult.error && (
+                    <pre className="text-red-300 whitespace-pre-wrap">{adminTestResult.error}</pre>
+                  )}
+                  {adminTestResult.success && !adminTestResult.rawOutput && (
+                    <span className="text-slate-400 italic">[Program selesai tanpa output]</span>
+                  )}
                 </div>
               )}
             </div>
