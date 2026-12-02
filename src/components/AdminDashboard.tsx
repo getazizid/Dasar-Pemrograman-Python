@@ -18,7 +18,12 @@ import {
   adminVerifyPin,
   isSupabaseConfigured,
 } from '../services/supabaseApi';
-import { runPythonCodeAsync, ExecutionResult } from '../utils/pythonRunner';
+import {
+  runPythonCodeAsync,
+  invokeGradioActionAsync,
+  ExecutionResult,
+} from '../utils/pythonRunner';
+import { AppPreviewPanel } from './AppPreviewPanel';
 import {
   Shield,
   Lock,
@@ -399,11 +404,57 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         stdinLines: lines,
         interactive: false,
         timeoutMs: 10000,
+        resetSessionState: true,
       });
       setAdminTestResult(res);
     } finally {
       setIsRunningAdminTest(false);
     }
+  };
+
+  const handleAdminStreamlitUpdate = async (
+    nextWidgetValues: Record<string, any>,
+    clickedButtonId?: string
+  ) => {
+    if (!inspectingSubmission) return;
+    setIsRunningAdminTest(true);
+    try {
+      const lines = adminTestStdin ? adminTestStdin.split('\n') : [];
+      const res = await runPythonCodeAsync(inspectingSubmission.code, {
+        stdinLines: lines,
+        interactive: false,
+        timeoutMs: 10000,
+        widgetValues: nextWidgetValues,
+        clickedButtonId: clickedButtonId ?? null,
+        resetSessionState: false,
+      });
+      setAdminTestResult(res);
+    } finally {
+      setIsRunningAdminTest(false);
+    }
+  };
+
+  const handleAdminGradioInvoke = async (
+    eventId: string,
+    values: Record<string, any> | any[]
+  ): Promise<{ success: boolean; error?: string }> => {
+    const invokeRes = await invokeGradioActionAsync(eventId, values);
+    if (invokeRes.success && invokeRes.outputs) {
+      setAdminTestResult((prev) => {
+        if (!prev || prev.uiApp?.type !== 'gradio') return prev;
+        return {
+          ...prev,
+          uiApp: {
+            ...prev.uiApp,
+            outputValues: {
+              ...(prev.uiApp.outputValues || {}),
+              ...invokeRes.outputs,
+            },
+          },
+        };
+      });
+    }
+    return { success: invokeRes.success, error: invokeRes.error };
   };
 
   const handleDeleteSubmission = async (sub: CodeSubmissionRecord) => {
@@ -1909,14 +1960,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="w-full p-2.5 rounded-xl bg-white border border-slate-300 font-mono text-xs outline-none"
               />
               {adminTestResult && (
-                <div className="p-3 rounded-xl bg-[#0B132B] text-slate-100 font-mono text-xs whitespace-pre-wrap space-y-2">
+                <div className="p-3 rounded-xl bg-[#0B132B] text-slate-100 font-mono text-xs whitespace-pre-wrap space-y-3">
+                  {adminTestResult.uiApp && (
+                    <AppPreviewPanel
+                      uiApp={adminTestResult.uiApp}
+                      onStreamlitUpdate={handleAdminStreamlitUpdate}
+                      onGradioInvoke={handleAdminGradioInvoke}
+                      isUpdating={isRunningAdminTest}
+                    />
+                  )}
                   {adminTestResult.rawOutput && (
                     <pre className="whitespace-pre-wrap">{adminTestResult.rawOutput}</pre>
                   )}
                   {!adminTestResult.success && adminTestResult.error && (
                     <pre className="text-red-300 whitespace-pre-wrap">{adminTestResult.error}</pre>
                   )}
-                  {adminTestResult.success && !adminTestResult.rawOutput && (
+                  {adminTestResult.success && !adminTestResult.rawOutput && !adminTestResult.uiApp && (
                     <span className="text-slate-400 italic">[Program selesai tanpa output]</span>
                   )}
                 </div>

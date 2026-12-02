@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   runPythonCodeAsync,
+  invokeGradioActionAsync,
   preloadPythonEngine,
   subscribeEngineStatus,
+  subscribeLoadingPackage,
   stopPythonExecution,
   ExecutionResult,
   PythonEngineStatus,
 } from '../utils/pythonRunner';
+import { AppPreviewPanel } from './AppPreviewPanel';
 import { ExamConfig, Student, StudentSubmissionSummary } from '../types';
 import {
   fetchExamConfig,
@@ -158,6 +161,83 @@ else:
     print("Ayo tingkatkan target agar mencapai KKM!")
 `,
   },
+  {
+    name: '7. Analisis Data (Pandas)',
+    code: `# Praktik Analisis Data dengan Pandas
+import pandas as pd
+
+data = {
+    "Nama": ["Adit", "Bella", "Citra", "Dion", "Eka"],
+    "Kelas": ["X-1", "X-1", "X-2", "X-2", "X-1"],
+    "Nilai": [88, 92, 76, 95, 84],
+}
+
+df = pd.DataFrame(data)
+print("=== DATA NILAI SISWA ===")
+print(df)
+print("\\n=== STATISTIK NILAI ===")
+print("Rata-rata :", df["Nilai"].mean())
+print("Tertinggi :", df["Nilai"].max())
+print("Terendah  :", df["Nilai"].min())
+print("\\nSiswa nilai >= 85:")
+print(df[df["Nilai"] >= 85])
+`,
+  },
+  {
+    name: '8. Web App Interaktif (Streamlit)',
+    code: `# Praktik Aplikasi Web Interaktif dengan Streamlit + Pandas
+import streamlit as st
+import pandas as pd
+
+st.title("Kalkulator Nilai & Rapor Informatika")
+st.markdown("Ubah input di bawah untuk melihat hasil secara langsung!")
+
+nama = st.text_input("Nama Siswa", value="Rizky Pratama")
+nilai_tugas = st.slider("Nilai Tugas", 0, 100, 85)
+nilai_uh = st.slider("Nilai Ulangan Harian", 0, 100, 90)
+
+rata_rata = (nilai_tugas + nilai_uh) / 2
+st.metric("Rata-rata Akhir", f"{rata_rata:.1f}", delta="Lulus KKM" if rata_rata >= 80 else "Remedial")
+
+if rata_rata >= 80:
+    st.success(f"Selamat {nama}, Anda dinyatakan TUNTAS!")
+else:
+    st.warning(f"Ayo belajar lagi {nama}, target KKM adalah 80.")
+
+df = pd.DataFrame({
+    "Komponen": ["Tugas", "Ulangan Harian", "Rata-rata"],
+    "Skor": [nilai_tugas, nilai_uh, rata_rata],
+})
+st.subheader("Rekap Tabel & Grafik")
+st.dataframe(df)
+st.bar_chart(df.set_index("Komponen"))
+`,
+  },
+  {
+    name: '9. Form Interaktif (Gradio)',
+    code: `# Praktik Form Antarmuka dengan Gradio
+import gradio as gr
+
+def cek_kelulusan(nama, nilai_teori, nilai_praktik):
+    rata = (nilai_teori + nilai_praktik) / 2
+    status = "LULUS (Kompeten)" if rata >= 80 else "BELUM LULUS"
+    return f"Siswa: {nama} | Rata-rata: {rata:.1f} | Status: {status}"
+
+demo = gr.Interface(
+    fn=cek_kelulusan,
+    inputs=[
+        gr.Textbox(label="Nama Siswa", value="Siti Aisyah"),
+        gr.Slider(0, 100, value=85, label="Nilai Teori"),
+        gr.Slider(0, 100, value=90, label="Nilai Praktik"),
+    ],
+    outputs=gr.Textbox(label="Hasil Evaluasi"),
+    title="Sistem Cek Kelulusan Python SMAN 1 Batu",
+    description="Masukkan nama dan nilai, lalu tekan Submit (Jalankan).",
+)
+
+demo.launch()
+`,
+  },
 ];
 
 const PURE_EXAM_STARTER_CODE = `# Tulis kode Python Ulangan Harian Anda di sini\n`;
@@ -212,16 +292,23 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
   // Real CPython engine status & Programiz-style interactive terminal input state
   const [engineStatus, setEngineStatus] = useState<PythonEngineStatus>('idle');
+  const [loadingPackage, setLoadingPackage] = useState<string | null>(null);
   const [interactiveStdin, setInteractiveStdin] = useState<string[]>([]);
   const [pendingInputPrompt, setPendingInputPrompt] = useState<string | null>(null);
   const [terminalInputValue, setTerminalInputValue] = useState('');
+  const [streamlitWidgetValues, setStreamlitWidgetValues] = useState<Record<string, any>>({});
+  const [isUpdatingPreview, setIsUpdatingPreview] = useState(false);
   const terminalInputRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    const unsubscribe = subscribeEngineStatus(setEngineStatus);
+    const unsubStatus = subscribeEngineStatus(setEngineStatus);
+    const unsubPkg = subscribeLoadingPackage(setLoadingPackage);
     preloadPythonEngine();
-    return unsubscribe;
+    return () => {
+      unsubStatus();
+      unsubPkg();
+    };
   }, []);
 
   useEffect(() => {
@@ -292,7 +379,14 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
   const hasInputCall = /\binput\s*\(/.test(code);
 
-  const executeWithInteractiveLoop = async (stdinLines: string[]) => {
+  const executeWithInteractiveLoop = async (
+    stdinLines: string[],
+    options?: {
+      widgetValues?: Record<string, any>;
+      clickedButtonId?: string;
+      resetSessionState?: boolean;
+    }
+  ) => {
     setIsRunning(true);
     setPendingInputPrompt(null);
     try {
@@ -300,8 +394,14 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
         stdinLines,
         interactive: true,
         timeoutMs: 10000,
+        widgetValues: options?.widgetValues ?? {},
+        clickedButtonId: options?.clickedButtonId ?? null,
+        resetSessionState: options?.resetSessionState ?? false,
       });
       setResult(res);
+      if (res.uiApp?.type === 'streamlit') {
+        setStreamlitWidgetValues(res.uiApp.widgetValues || {});
+      }
       if (res.needsInput) {
         setPendingInputPrompt(res.inputPrompt ?? '');
         setTerminalInputValue('');
@@ -318,7 +418,59 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
       ? stdinText.split('\n')
       : [];
     setInteractiveStdin(presetLines);
-    await executeWithInteractiveLoop(presetLines);
+    setStreamlitWidgetValues({});
+    await executeWithInteractiveLoop(presetLines, {
+      widgetValues: {},
+      resetSessionState: true,
+    });
+  };
+
+  const handleStreamlitUpdate = async (
+    nextWidgetValues: Record<string, any>,
+    clickedButtonId?: string
+  ) => {
+    setStreamlitWidgetValues(nextWidgetValues);
+    setIsUpdatingPreview(true);
+    try {
+      const stdinLines = stdinText.trim().length > 0 ? stdinText.split('\n') : [];
+      const res = await runPythonCodeAsync(code, {
+        stdinLines,
+        interactive: true,
+        timeoutMs: 10000,
+        widgetValues: nextWidgetValues,
+        clickedButtonId: clickedButtonId ?? null,
+        resetSessionState: false,
+      });
+      setResult(res);
+      if (res.uiApp?.type === 'streamlit') {
+        setStreamlitWidgetValues(res.uiApp.widgetValues || nextWidgetValues);
+      }
+    } finally {
+      setIsUpdatingPreview(false);
+    }
+  };
+
+  const handleGradioInvoke = async (
+    eventId: string,
+    values: Record<string, any> | any[]
+  ): Promise<{ success: boolean; error?: string }> => {
+    const invokeRes = await invokeGradioActionAsync(eventId, values);
+    if (invokeRes.success && invokeRes.outputs) {
+      setResult((prev) => {
+        if (!prev || prev.uiApp?.type !== 'gradio') return prev;
+        return {
+          ...prev,
+          uiApp: {
+            ...prev.uiApp,
+            outputValues: {
+              ...(prev.uiApp.outputValues || {}),
+              ...invokeRes.outputs,
+            },
+          },
+        };
+      });
+    }
+    return { success: invokeRes.success, error: invokeRes.error };
   };
 
   const handleStop = () => {
@@ -369,10 +521,18 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
         stdinLines,
         interactive: false,
         timeoutMs: 10000,
+        widgetValues: streamlitWidgetValues,
       });
       setResult(execResult);
 
-      const outputText = execResult.rawOutput || execResult.output.join('\n');
+      const uiSummary =
+        execResult.uiApp?.type === 'streamlit'
+          ? `[Streamlit App: ${execResult.uiApp.elements.length} komponen dirender]`
+          : execResult.uiApp?.type === 'gradio'
+          ? `[Gradio App: ${execResult.uiApp.title}]`
+          : '';
+      const outputText =
+        execResult.rawOutput || execResult.output.join('\n') || uiSummary;
       await submitPythonCode({
         student,
         examTitle: examTitle.trim() || examConfig?.exam_title || 'Ulangan Harian Python',
@@ -611,7 +771,9 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
                   }`}
                 />
                 <span>
-                  {engineStatus === 'ready'
+                  {loadingPackage
+                    ? `Memuat library ${loadingPackage}...`
+                    : engineStatus === 'ready'
                     ? 'Python 3.12 (CPython)'
                     : engineStatus === 'loading'
                     ? 'Memuat CPython 3.12...'
@@ -952,7 +1114,9 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
               <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 py-20">
                 <RefreshCw className="w-10 h-10 mb-3 animate-spin text-sky-400" />
                 <p className="text-xs font-semibold text-slate-300">
-                  {engineStatus === 'loading'
+                  {loadingPackage
+                    ? `Mengunduh & memuat library ${loadingPackage}...`
+                    : engineStatus === 'loading'
                     ? 'Memuat runtime CPython 3.12 (pertama kali)...'
                     : 'Mengeksekusi kode Python...'}
                 </p>
@@ -997,12 +1161,22 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
                   <span className="text-slate-400 font-mono">{result.executionTimeMs} ms</span>
                 </div>
 
+                {result.uiApp && (
+                  <AppPreviewPanel
+                    uiApp={result.uiApp}
+                    onStreamlitUpdate={handleStreamlitUpdate}
+                    onGradioInvoke={handleGradioInvoke}
+                    isUpdating={isUpdatingPreview}
+                  />
+                )}
+
                 {result.rawOutput ? (
                   <pre className="selectable-text font-mono text-xs sm:text-sm text-slate-100 whitespace-pre-wrap break-words leading-relaxed">
                     {result.rawOutput}
                   </pre>
                 ) : (
                   result.success &&
+                  !result.uiApp &&
                   pendingInputPrompt === null && (
                     <p className="text-xs text-slate-400 italic">
                       [Program selesai dieksekusi dengan baik, tidak ada teks dicetak.]
@@ -1067,7 +1241,7 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
           {/* Quick info footer */}
           <div className="px-5 py-2.5 bg-[#090E1F] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between flex-wrap gap-2">
             <span>SMAN 1 Batu Online Compiler • CPython 3.12</span>
-            <span>Mendukung penuh: def, class, dict, set, try/except, math, random, dll.</span>
+            <span>Mendukung penuh: Python 3.12, pandas, numpy, streamlit, gradio, math, random, dll.</span>
           </div>
         </div>
 
