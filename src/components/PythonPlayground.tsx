@@ -216,6 +216,7 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
   const [pendingInputPrompt, setPendingInputPrompt] = useState<string | null>(null);
   const [terminalInputValue, setTerminalInputValue] = useState('');
   const terminalInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const unsubscribe = subscribeEngineStatus(setEngineStatus);
@@ -428,6 +429,72 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const insertAtCursor = (text: string, cursorOffset?: number) => {
+    const target = editorRef.current;
+    if (!target) {
+      setCode((prev) => prev + text);
+      return;
+    }
+
+    const start = target.selectionStart ?? code.length;
+    const end = target.selectionEnd ?? code.length;
+    const selected = code.slice(start, end);
+
+    let inserted = text;
+    let nextPos = start + text.length;
+
+    // Wrap selected text inside pairs like (), "", []
+    if (cursorOffset !== undefined && selected.length > 0 && text.length === 2) {
+      inserted = text[0] + selected + text[1];
+      nextPos = start + inserted.length;
+    } else if (cursorOffset !== undefined) {
+      nextPos = start + cursorOffset;
+    }
+
+    const nextCode = code.slice(0, start) + inserted + code.slice(end);
+    setCode(nextCode);
+
+    requestAnimationFrame(() => {
+      target.focus();
+      target.selectionStart = target.selectionEnd = nextPos;
+    });
+  };
+
+  const handleIndent = () => {
+    const target = editorRef.current;
+    if (!target) return;
+    const start = target.selectionStart ?? code.length;
+    const end = target.selectionEnd ?? code.length;
+    const nextCode = code.slice(0, start) + '    ' + code.slice(end);
+    setCode(nextCode);
+    requestAnimationFrame(() => {
+      target.focus();
+      target.selectionStart = target.selectionEnd = start + 4;
+    });
+  };
+
+  const handleOutdent = () => {
+    const target = editorRef.current;
+    if (!target) return;
+    const start = target.selectionStart ?? code.length;
+    const end = target.selectionEnd ?? code.length;
+    const lineStart = code.lastIndexOf('\n', start - 1) + 1;
+    const lineText = code.slice(lineStart, end);
+    const match = lineText.match(/^ {1,4}/);
+    if (!match) {
+      target.focus();
+      return;
+    }
+    const removeLen = match[0].length;
+    const nextCode = code.slice(0, lineStart) + code.slice(lineStart + removeLen);
+    setCode(nextCode);
+    requestAnimationFrame(() => {
+      target.focus();
+      target.selectionStart = Math.max(lineStart, start - removeLen);
+      target.selectionEnd = Math.max(lineStart, end - removeLen);
+    });
+  };
+
   // Python editor ergonomics: Ctrl+Enter run, Tab/Shift+Tab indent, Enter auto-indent
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     const target = e.currentTarget;
@@ -440,29 +507,10 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
     if (e.key === 'Tab') {
       e.preventDefault();
-      const start = target.selectionStart;
-      const end = target.selectionEnd;
-
       if (e.shiftKey) {
-        const lineStart = code.lastIndexOf('\n', start - 1) + 1;
-        const lineText = code.slice(lineStart, end);
-        const match = lineText.match(/^ {1,4}/);
-        if (match) {
-          const removeLen = match[0].length;
-          const nextCode =
-            code.slice(0, lineStart) + code.slice(lineStart + removeLen);
-          setCode(nextCode);
-          requestAnimationFrame(() => {
-            target.selectionStart = Math.max(lineStart, start - removeLen);
-            target.selectionEnd = Math.max(lineStart, end - removeLen);
-          });
-        }
+        handleOutdent();
       } else {
-        const nextCode = code.slice(0, start) + '    ' + code.slice(end);
-        setCode(nextCode);
-        requestAnimationFrame(() => {
-          target.selectionStart = target.selectionEnd = start + 4;
-        });
+        handleIndent();
       }
       return;
     }
@@ -784,10 +832,14 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
             {/* Code text area */}
             <textarea
+              ref={editorRef}
               value={code}
               onChange={(e) => setCode(e.target.value)}
               onKeyDown={handleKeyDown}
               spellCheck={false}
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
               rows={lineCount}
               className={`w-full bg-transparent text-emerald-300 font-mono leading-relaxed outline-none resize-none ${
                 fontSize === 'sm' ? 'text-xs' : fontSize === 'lg' ? 'text-base' : 'text-sm'
@@ -796,8 +848,77 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
             />
           </div>
 
-          <div className="px-4 py-2 bg-[#0B1020] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
-            <span>Pintasan: <strong>Ctrl + Enter</strong> untuk menjalankan kode</span>
+          {/* Mobile & Touch Quick Coding Toolbar */}
+          <div className="px-3 py-2 bg-[#131C31] border-t border-slate-800 flex items-center gap-1.5 overflow-x-auto">
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleIndent}
+              title="Tambah Indentasi (4 spasi)"
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-sky-300 font-mono text-xs font-bold shrink-0 cursor-pointer"
+            >
+              Tab →
+            </button>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleOutdent}
+              title="Kurangi Indentasi (4 spasi)"
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 font-mono text-xs font-bold shrink-0 cursor-pointer"
+            >
+              ← Unindent
+            </button>
+
+            <span className="h-4 w-px bg-slate-700 mx-0.5 shrink-0" />
+
+            {[
+              { label: ':', text: ':' },
+              { label: '()', text: '()', offset: 1 },
+              { label: '""', text: '""', offset: 1 },
+              { label: '[]', text: '[]', offset: 1 },
+              { label: '=', text: '=' },
+              { label: '_', text: '_' },
+              { label: '#', text: '# ' },
+            ].map((sym) => (
+              <button
+                key={sym.label}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertAtCursor(sym.text, sym.offset)}
+                className="min-w-[34px] px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 active:scale-95 text-emerald-300 font-mono text-xs font-bold shrink-0 cursor-pointer"
+              >
+                {sym.label}
+              </button>
+            ))}
+
+            <div className="ml-auto pl-2 shrink-0">
+              {isRunning ? (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleStop}
+                  className="px-3 py-1.5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleRun}
+                  disabled={isSubmittingExam}
+                  className="px-3 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#0284C7] text-white text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>Jalankan</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="px-4 py-2 bg-[#0B1020] border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between flex-wrap gap-2">
+            <span>Pintasan: <strong>Ctrl + Enter</strong> / <strong>Tab</strong> atau pakai toolbar di atas</span>
             <span>Tersimpan Otomatis</span>
           </div>
         </div>
