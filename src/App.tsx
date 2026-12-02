@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Student, ChapterProgress } from './types';
+import { Student, ChapterProgress, ExamConfig } from './types';
 import { CURRICULUM_DATA } from './data/curriculum';
 import { useExamSecurity } from './hooks/useExamSecurity';
 import { useIdleTimeout } from './hooks/useIdleTimeout';
@@ -12,7 +12,7 @@ import {
   sanitizeStartupCache,
   touchStudentActivity,
 } from './utils/sessionStorage';
-import { syncStudentSession } from './services/supabaseApi';
+import { fetchExamConfig, syncStudentSession } from './services/supabaseApi';
 import { Header } from './components/Header';
 import { LoginScreen } from './components/LoginScreen';
 import { ChapterNav } from './components/ChapterNav';
@@ -63,6 +63,20 @@ export default function App() {
     setIsAdminView(true);
   }, []);
 
+  // Exam config (controls Mode Ulangan Harian & hide_material / Pure Compiler mode)
+  const [examConfig, setExamConfig] = useState<ExamConfig | null>(null);
+  const isPureCompilerMode = Boolean(examConfig?.hide_material);
+
+  const refreshExamConfig = useCallback(async () => {
+    const cfg = await fetchExamConfig();
+    if (cfg) setExamConfig(cfg);
+    return cfg;
+  }, []);
+
+  useEffect(() => {
+    refreshExamConfig();
+  }, [refreshExamConfig]);
+
   const closeAdmin = useCallback(() => {
     try {
       window.history.pushState({}, '', '/');
@@ -70,7 +84,8 @@ export default function App() {
       window.location.hash = '';
     }
     setIsAdminView(false);
-  }, []);
+    refreshExamConfig();
+  }, [refreshExamConfig]);
 
   // Student login state
   const [student, setStudent] = useState<Student | null>(() => {
@@ -101,6 +116,13 @@ export default function App() {
   const [currentChapterId, setCurrentChapterId] = useState<number>(1);
   const [currentMode, setCurrentMode] = useState<'material' | 'quiz'>('material');
   const [isViolationLogOpen, setIsViolationLogOpen] = useState<boolean>(false);
+
+  // Force Pure Compiler view whenever hide_material is active
+  useEffect(() => {
+    if (isPureCompilerMode && activeTab !== 'playground') {
+      setActiveTab('playground');
+    }
+  }, [isPureCompilerMode, activeTab]);
 
   // Security hook (anti-cheat: fullscreen, tab-switching, app-blur) - paused on Admin page
   const {
@@ -201,11 +223,17 @@ export default function App() {
 
     setStartupNotice(null);
     setProgressList(freshProgress);
-    setActiveTab('curriculum');
+    setActiveTab(examConfig?.hide_material ? 'playground' : 'curriculum');
     setCurrentChapterId(1);
     setCurrentMode('material');
     setIsViolationLogOpen(false);
     setStudent(freshStudent);
+
+    refreshExamConfig().then((latestCfg) => {
+      if (latestCfg?.hide_material) {
+        setActiveTab('playground');
+      }
+    });
 
     try {
       localStorage.setItem(STORAGE_KEYS.STUDENT, JSON.stringify(freshStudent));
@@ -348,57 +376,72 @@ export default function App() {
         isCourseCompleted={isCourseCompleted}
         completedCount={completedChaptersCount}
         totalCount={totalChaptersCount}
+        hideMaterial={isPureCompilerMode}
       />
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        {activeTab === 'curriculum' && (
-          <div className="flex flex-col lg:flex-row gap-8 items-start">
-            {/* Left Chapter Stepper / Navigator */}
-            <ChapterNav
-              chapters={CURRICULUM_DATA}
-              currentChapterId={currentChapterId}
-              onSelectChapter={handleSelectChapter}
-              progressList={progressList}
-              currentMode={currentMode}
-              onSetMode={setCurrentMode}
-              onOpenCompiler={() => setActiveTab('playground')}
-            />
-
-            {/* Right Main Content (Material or Quiz) */}
-            <div className="flex-1 min-w-0 w-full">
-              {currentMode === 'material' ? (
-                <MaterialView
-                  chapter={currentChapter}
-                  hasRead={currentChapterProgress?.hasReadMaterial ?? false}
-                  onMarkAsReadAndQuiz={handleMarkAsReadAndQuiz}
-                />
-              ) : (
-                <QuizView
-                  key={`${student.sessionToken}-${currentChapterId}`}
-                  chapter={currentChapter}
-                  progress={currentChapterProgress}
-                  onPassQuiz={() => {}}
-                  onQuizAttempt={handleQuizAttempt}
-                  onBackToMaterial={() => setCurrentMode('material')}
-                  onGoToNextChapter={handleGoToNextChapter}
-                  hasNextChapter={currentChapterId < CURRICULUM_DATA.length}
-                />
-              )}
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'playground' && (
-          <PythonPlayground key={student.sessionToken} student={student} />
-        )}
-
-        {activeTab === 'certificate' && (
-          <CertificateView
+        {isPureCompilerMode ? (
+          <PythonPlayground
+            key={student.sessionToken}
             student={student}
-            progressList={progressList}
-            totalViolations={violations.length}
+            initialExamConfig={examConfig}
           />
+        ) : (
+          <>
+            {activeTab === 'curriculum' && (
+              <div className="flex flex-col lg:flex-row gap-8 items-start">
+                {/* Left Chapter Stepper / Navigator */}
+                <ChapterNav
+                  chapters={CURRICULUM_DATA}
+                  currentChapterId={currentChapterId}
+                  onSelectChapter={handleSelectChapter}
+                  progressList={progressList}
+                  currentMode={currentMode}
+                  onSetMode={setCurrentMode}
+                  onOpenCompiler={() => setActiveTab('playground')}
+                />
+
+                {/* Right Main Content (Material or Quiz) */}
+                <div className="flex-1 min-w-0 w-full">
+                  {currentMode === 'material' ? (
+                    <MaterialView
+                      chapter={currentChapter}
+                      hasRead={currentChapterProgress?.hasReadMaterial ?? false}
+                      onMarkAsReadAndQuiz={handleMarkAsReadAndQuiz}
+                    />
+                  ) : (
+                    <QuizView
+                      key={`${student.sessionToken}-${currentChapterId}`}
+                      chapter={currentChapter}
+                      progress={currentChapterProgress}
+                      onPassQuiz={() => {}}
+                      onQuizAttempt={handleQuizAttempt}
+                      onBackToMaterial={() => setCurrentMode('material')}
+                      onGoToNextChapter={handleGoToNextChapter}
+                      hasNextChapter={currentChapterId < CURRICULUM_DATA.length}
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'playground' && (
+              <PythonPlayground
+                key={student.sessionToken}
+                student={student}
+                initialExamConfig={examConfig}
+              />
+            )}
+
+            {activeTab === 'certificate' && (
+              <CertificateView
+                student={student}
+                progressList={progressList}
+                totalViolations={violations.length}
+              />
+            )}
+          </>
         )}
       </main>
 

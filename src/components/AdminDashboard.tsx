@@ -133,6 +133,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [cfgTitle, setCfgTitle] = useState('Ulangan Harian Python');
   const [cfgInstructions, setCfgInstructions] = useState('');
   const [cfgActive, setCfgActive] = useState(true);
+  const [cfgHideMaterial, setCfgHideMaterial] = useState(false);
   const [isSavingConfig, setIsSavingConfig] = useState(false);
 
   const [currentPinField, setCurrentPinField] = useState('');
@@ -153,6 +154,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setCfgTitle(data.examConfig.exam_title || 'Ulangan Harian Python');
         setCfgInstructions(data.examConfig.exam_instructions || '');
         setCfgActive(Boolean(data.examConfig.is_exam_active));
+        setCfgHideMaterial(Boolean(data.examConfig.hide_material));
       }
       setIsAuthenticated(true);
     } catch (err: any) {
@@ -424,11 +426,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         adminPin,
         cfgTitle,
         cfgInstructions,
-        cfgActive
+        cfgActive,
+        cfgHideMaterial
       );
       setActionMessage({
         type: 'success',
-        text: 'Pengaturan Ulangan Harian berhasil diperbarui dan langsung tampil di Compiler siswa.',
+        text: cfgHideMaterial
+          ? 'Pengaturan disimpan: Mode Pure Compiler Python aktif (Materi & Kuis disembunyikan untuk siswa).'
+          : 'Pengaturan Ulangan Harian berhasil diperbarui dan langsung tampil di Compiler siswa.',
       });
       await loadDashboard(adminPin);
     } catch (err: any) {
@@ -712,9 +717,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <Shield className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-sm sm:text-base font-extrabold text-[#001D36]">
-                Admin Rekap PySmanaba
-              </h1>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm sm:text-base font-extrabold text-[#001D36]">
+                  Admin Rekap PySmanaba
+                </h1>
+                {dashboard.examConfig?.hide_material && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                    Pure Compiler
+                  </span>
+                )}
+              </div>
               <p className="text-[11px] text-[#535F70] hidden sm:block">
                 SMAN 1 Batu • Rekap Kuis, Ulangan Harian Python & Audit Pelanggaran
               </p>
@@ -1222,13 +1234,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onSubmit={handleSaveExamConfig}
               className="bg-white border border-[#D7E3F8] rounded-[28px] p-6 space-y-4 shadow-xs"
             >
-              <div>
-                <h3 className="text-lg font-bold text-[#001D36]">
-                  Pengaturan Mode Ulangan Harian
-                </h3>
-                <p className="text-xs text-[#535F70] mt-0.5">
-                  Judul dan petunjuk ini muncul otomatis di halaman Compiler Python siswa.
-                </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-lg font-bold text-[#001D36]">
+                    Pengaturan Mode Ulangan Harian
+                  </h3>
+                  <p className="text-xs text-[#535F70] mt-0.5">
+                    Judul dan petunjuk ini muncul otomatis di halaman Compiler Python siswa.
+                  </p>
+                </div>
+                {cfgHideMaterial && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shrink-0">
+                    Pure Compiler Aktif
+                  </span>
+                )}
               </div>
 
               <label className="flex items-center gap-3 p-3.5 rounded-2xl bg-[#EFF4FA] border border-[#D7E3F8] cursor-pointer">
@@ -1241,6 +1260,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <span className="text-xs sm:text-sm font-bold text-[#001D36]">
                   Aktifkan Banner Mode Ulangan Harian di Compiler Siswa
                 </span>
+              </label>
+
+              <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cfgHideMaterial}
+                  onChange={(e) => setCfgHideMaterial(e.target.checked)}
+                  className="w-4 h-4 mt-0.5 rounded text-amber-600"
+                />
+                <div>
+                  <span className="block text-xs sm:text-sm font-bold text-amber-950">
+                    Sembunyikan Materi & Kuis (Mode Pure Compiler Python)
+                  </span>
+                  <span className="block text-[11px] text-amber-900/80 mt-0.5 leading-relaxed">
+                    Jika aktif, menu Materi & Kuis, Rapor/Sertifikat, serta template contoh bab disembunyikan. Siswa langsung masuk ke Compiler Python saja.
+                  </span>
+                </div>
               </label>
 
               <div>

@@ -25,6 +25,7 @@ interface HeaderProps {
   isCourseCompleted: boolean;
   completedCount?: number;
   totalCount?: number;
+  hideMaterial?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -39,6 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
   isCourseCompleted,
   completedCount = 0,
   totalCount = 4,
+  hideMaterial = false,
 }) => {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
 
@@ -71,18 +73,20 @@ export const Header: React.FC<HeaderProps> = ({
 
           {/* Center: Navigation Buttons (1 baris saja, tanpa border, tanpa background container, eye-catching) */}
           <nav className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-            <button
-              onClick={() => setActiveTab('curriculum')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-95 cursor-pointer relative ${
-                activeTab === 'curriculum'
-                  ? 'text-[#0061A4] font-bold bg-[#D1E4FF]/40 after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.75 after:bg-[#0061A4] after:rounded-full'
-                  : 'text-slate-600 hover:text-[#0061A4] hover:bg-slate-100/70'
-              }`}
-            >
-              <BookOpen className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeTab === 'curriculum' ? 'text-[#0061A4]' : 'text-slate-500'}`} />
-              <span className="hidden sm:inline">Materi & Kuis</span>
-              <span className="sm:hidden">Materi</span>
-            </button>
+            {!hideMaterial && (
+              <button
+                onClick={() => setActiveTab('curriculum')}
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-95 cursor-pointer relative ${
+                  activeTab === 'curriculum'
+                    ? 'text-[#0061A4] font-bold bg-[#D1E4FF]/40 after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.75 after:bg-[#0061A4] after:rounded-full'
+                    : 'text-slate-600 hover:text-[#0061A4] hover:bg-slate-100/70'
+                }`}
+              >
+                <BookOpen className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeTab === 'curriculum' ? 'text-[#0061A4]' : 'text-slate-500'}`} />
+                <span className="hidden sm:inline">Materi & Kuis</span>
+                <span className="sm:hidden">Materi</span>
+              </button>
+            )}
 
             <button
               onClick={() => setActiveTab('playground')}
@@ -97,38 +101,42 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="sm:hidden">Compiler</span>
             </button>
 
-            <button
-              onClick={() => setActiveTab('certificate')}
-              className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-95 cursor-pointer relative ${
-                activeTab === 'certificate'
-                  ? 'text-[#0061A4] font-bold bg-[#D1E4FF]/40 after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.75 after:bg-[#0061A4] after:rounded-full'
-                  : 'text-slate-600 hover:text-[#0061A4] hover:bg-slate-100/70'
-              }`}
-            >
-              <Award className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeTab === 'certificate' ? 'text-[#0061A4]' : 'text-slate-500'}`} />
-              <span className="hidden sm:inline">Rapor / Sertifikat</span>
-              <span className="sm:hidden">Rapor</span>
-              {isCourseCompleted && (
-                <span className="w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white animate-pulse" />
-              )}
-            </button>
+            {!hideMaterial && (
+              <button
+                onClick={() => setActiveTab('certificate')}
+                className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-95 cursor-pointer relative ${
+                  activeTab === 'certificate'
+                    ? 'text-[#0061A4] font-bold bg-[#D1E4FF]/40 after:absolute after:bottom-0 after:left-2 after:right-2 after:h-0.75 after:bg-[#0061A4] after:rounded-full'
+                    : 'text-slate-600 hover:text-[#0061A4] hover:bg-slate-100/70'
+                }`}
+              >
+                <Award className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${activeTab === 'certificate' ? 'text-[#0061A4]' : 'text-slate-500'}`} />
+                <span className="hidden sm:inline">Rapor / Sertifikat</span>
+                <span className="sm:hidden">Rapor</span>
+                {isCourseCompleted && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-white animate-pulse" />
+                )}
+              </button>
+            )}
           </nav>
 
           {/* Right Action Cluster: Notifikasi Tuntas, Pelanggaran Merah, Fullscreen, Profile, Logout */}
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             
             {/* Notifikasi Sudah Menyelesaikan Berapa Bab (Tanpa Border) */}
-            <button
-              onClick={() => setActiveTab('curriculum')}
-              title={`Progres Materi: ${completedCount} dari ${totalCount} Bab Selesai`}
-              className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl font-bold text-xs text-emerald-800 hover:bg-emerald-50/80 transition-all duration-200 active:scale-95 cursor-pointer"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
-              <span className="hidden lg:inline font-semibold">Tuntas:</span>
-              <span className="px-1.5 py-0.5 rounded-full font-mono text-[10px] sm:text-[11px] font-black bg-emerald-100 text-emerald-800">
-                {completedCount}/{totalCount}
-              </span>
-            </button>
+            {!hideMaterial && (
+              <button
+                onClick={() => setActiveTab('curriculum')}
+                title={`Progres Materi: ${completedCount} dari ${totalCount} Bab Selesai`}
+                className="flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl font-bold text-xs text-emerald-800 hover:bg-emerald-50/80 transition-all duration-200 active:scale-95 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-600 shrink-0" />
+                <span className="hidden lg:inline font-semibold">Tuntas:</span>
+                <span className="px-1.5 py-0.5 rounded-full font-mono text-[10px] sm:text-[11px] font-black bg-emerald-100 text-emerald-800">
+                  {completedCount}/{totalCount}
+                </span>
+              </button>
+            )}
 
             {/* Pelanggaran Menu (WARNA MERAH KHUSUS - Tanpa Border) */}
             <button

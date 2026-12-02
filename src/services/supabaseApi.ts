@@ -216,13 +216,15 @@ export async function adminUpdateExamConfig(
   pin: string,
   examTitle: string,
   examInstructions: string,
-  isExamActive: boolean
+  isExamActive: boolean,
+  hideMaterial: boolean
 ): Promise<boolean> {
   return callRpc<boolean>('pysmanaba_admin_update_exam_config', {
     p_admin_pin: pin,
     p_exam_title: examTitle,
     p_exam_instructions: examInstructions,
     p_is_exam_active: isExamActive,
+    p_hide_material: hideMaterial,
   });
 }
 

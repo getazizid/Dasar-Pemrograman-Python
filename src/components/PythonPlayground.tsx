@@ -152,17 +152,27 @@ else:
   },
 ];
 
+const PURE_EXAM_STARTER_CODE = `# Tulis kode Python Ulangan Harian Anda di sini\n`;
+
 interface PythonPlaygroundProps {
   student: Student;
+  initialExamConfig?: ExamConfig | null;
 }
 
-export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({ student }) => {
+export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
+  student,
+  initialExamConfig = null,
+}) => {
   const [code, setCode] = useState(() => {
     try {
-      return localStorage.getItem(STORAGE_KEYS.SAVED_CODE) || COMPILER_TEMPLATES[0].code;
+      const saved = localStorage.getItem(STORAGE_KEYS.SAVED_CODE);
+      if (saved !== null) return saved;
     } catch {
-      return COMPILER_TEMPLATES[0].code;
+      // ignore
     }
+    return initialExamConfig?.hide_material
+      ? PURE_EXAM_STARTER_CODE
+      : COMPILER_TEMPLATES[0].code;
   });
 
   const [stdinText, setStdinText] = useState(() => {
@@ -179,8 +189,10 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({ student }) =
   const [fontSize, setFontSize] = useState<'sm' | 'base' | 'lg'>('base');
 
   // Exam & Admin submission state
-  const [examConfig, setExamConfig] = useState<ExamConfig | null>(null);
-  const [examTitle, setExamTitle] = useState('Ulangan Harian Python');
+  const [examConfig, setExamConfig] = useState<ExamConfig | null>(initialExamConfig);
+  const [examTitle, setExamTitle] = useState(
+    initialExamConfig?.exam_title || 'Ulangan Harian Python'
+  );
   const [examTitleEdited, setExamTitleEdited] = useState(false);
   const [isSubmittingExam, setIsSubmittingExam] = useState(false);
   const [submitFeedback, setSubmitFeedback] = useState<{
@@ -189,6 +201,22 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({ student }) =
   } | null>(null);
   const [studentSubmissions, setStudentSubmissions] = useState<StudentSubmissionSummary[]>([]);
   const [loadingSubmissions, setLoadingSubmissions] = useState(false);
+
+  useEffect(() => {
+    if (initialExamConfig) {
+      setExamConfig(initialExamConfig);
+      if (!examTitleEdited && initialExamConfig.exam_title) {
+        setExamTitle(initialExamConfig.exam_title);
+      }
+      if (initialExamConfig.hide_material) {
+        setCode((prev) =>
+          prev === COMPILER_TEMPLATES[0].code ? PURE_EXAM_STARTER_CODE : prev
+        );
+      }
+    }
+  }, [initialExamConfig, examTitleEdited]);
+
+  const isPureCompilerMode = Boolean(examConfig?.hide_material);
 
   const loadExamAndHistory = useCallback(async () => {
     if (!isSupabaseConfigured()) return;
@@ -494,32 +522,34 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({ student }) =
           </div>
         )}
 
-        {/* Template Selectors */}
-        <div className="mt-5 pt-4 border-t border-[#D7E3F8]">
-          <span className="text-xs font-bold text-[#535F70] uppercase tracking-wide block mb-2">
-            Pilih Template atau Topik Pembelajaran:
-          </span>
-          <div className="flex flex-wrap gap-2">
-            {COMPILER_TEMPLATES.map((tmpl, idx) => (
-              <button
-                key={idx}
-                onClick={() => {
-                  setCode(tmpl.code);
-                  setResult(null);
-                  if (tmpl.code.includes('input(')) {
-                    setShowStdin(true);
-                    if (!stdinText.trim()) {
-                      setStdinText('Budi Pratama\nX-7\n90');
+        {/* Template Selectors (hidden in Pure Compiler Mode) */}
+        {!isPureCompilerMode && (
+          <div className="mt-5 pt-4 border-t border-[#D7E3F8]">
+            <span className="text-xs font-bold text-[#535F70] uppercase tracking-wide block mb-2">
+              Pilih Template atau Topik Pembelajaran:
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {COMPILER_TEMPLATES.map((tmpl, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => {
+                    setCode(tmpl.code);
+                    setResult(null);
+                    if (tmpl.code.includes('input(')) {
+                      setShowStdin(true);
+                      if (!stdinText.trim()) {
+                        setStdinText('Budi Pratama\nX-7\n90');
+                      }
                     }
-                  }
-                }}
-                className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white border border-[#D7E3F8] text-[#001D36] hover:bg-[#D1E4FF]/60 hover:border-[#0061A4] transition-all active:scale-95 cursor-pointer"
-              >
-                {tmpl.name}
-              </button>
-            ))}
+                  }}
+                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white border border-[#D7E3F8] text-[#001D36] hover:bg-[#D1E4FF]/60 hover:border-[#0061A4] transition-all active:scale-95 cursor-pointer"
+                >
+                  {tmpl.name}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Compiler IDE Layout: Code Editor + Terminal Console */}

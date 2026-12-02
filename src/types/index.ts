@@ -67,6 +67,7 @@ export interface ExamConfig {
   exam_title: string;
   exam_instructions: string;
   is_exam_active: boolean;
+  hide_material: boolean;
   updated_at?: string;
 }
 
