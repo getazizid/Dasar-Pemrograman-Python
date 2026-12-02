@@ -9,7 +9,9 @@ import {
   adminChangePin,
   adminClearAll,
   adminDeleteSession,
+  adminDeleteSessionsBulk,
   adminDeleteSubmission,
+  adminDeleteSubmissionsBulk,
   adminGetDashboard,
   adminGradeSubmission,
   adminUpdateExamConfig,
@@ -142,15 +144,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [confirmPinField, setConfirmPinField] = useState('');
   const [isChangingPin, setIsChangingPin] = useState(false);
 
+  // Multi-select bulk delete states
+  const [selectedSubmissionIds, setSelectedSubmissionIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isBulkDeletingSubmissions, setIsBulkDeletingSubmissions] = useState(false);
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isBulkDeletingSessions, setIsBulkDeletingSessions] = useState(false);
+
   const loadDashboard = useCallback(async (pin: string) => {
     setIsLoadingData(true);
     try {
       const data = await adminGetDashboard(pin);
+      const nextSessions = Array.isArray(data.sessions) ? data.sessions : [];
+      const nextSubmissions = Array.isArray(data.submissions) ? data.submissions : [];
       setDashboard({
-        sessions: Array.isArray(data.sessions) ? data.sessions : [],
-        submissions: Array.isArray(data.submissions) ? data.submissions : [],
+        sessions: nextSessions,
+        submissions: nextSubmissions,
         examConfig: data.examConfig ?? null,
       });
+      const validSubIds = new Set(nextSubmissions.map((s) => s.id));
+      const validSessIds = new Set(nextSessions.map((s) => s.id));
+      setSelectedSubmissionIds((prev) => new Set([...prev].filter((id) => validSubIds.has(id))));
+      setSelectedSessionIds((prev) => new Set([...prev].filter((id) => validSessIds.has(id))));
       if (data.examConfig) {
         setCfgTitle(data.examConfig.exam_title || 'Ulangan Harian Python');
         setCfgInstructions(data.examConfig.exam_instructions || '');
@@ -255,6 +273,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
     return map;
   }, [dashboard.submissions]);
+
+  const sessionByToken = useMemo(() => {
+    const map = new Map<string, AdminSessionRecord>();
+    dashboard.sessions.forEach((sess) => {
+      map.set(sess.session_token, sess);
+    });
+    return map;
+  }, [dashboard.sessions]);
 
   const filteredSubmissions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -426,6 +452,114 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const allFilteredSubmissionsSelected =
+    filteredSubmissions.length > 0 &&
+    filteredSubmissions.every((s) => selectedSubmissionIds.has(s.id));
+
+  const toggleSubmissionSelection = (id: string) => {
+    setSelectedSubmissionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllFilteredSubmissions = () => {
+    setSelectedSubmissionIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSubmissionsSelected) {
+        filteredSubmissions.forEach((s) => next.delete(s.id));
+      } else {
+        filteredSubmissions.forEach((s) => next.add(s.id));
+      }
+      return next;
+    });
+  };
+
+  const handleBulkDeleteSubmissions = async () => {
+    const ids = Array.from(selectedSubmissionIds);
+    if (ids.length === 0) return;
+    if (
+      !window.confirm(
+        `Yakin ingin menghapus ${ids.length} kiriman codingan terpilih?`
+      )
+    ) {
+      return;
+    }
+    setIsBulkDeletingSubmissions(true);
+    try {
+      const deletedCount = await adminDeleteSubmissionsBulk(adminPin, ids);
+      setSelectedSubmissionIds(new Set());
+      setActionMessage({
+        type: 'success',
+        text: `${deletedCount} kiriman codingan terpilih berhasil dihapus.`,
+      });
+      await loadDashboard(adminPin);
+    } catch (err: any) {
+      setActionMessage({
+        type: 'error',
+        text: err?.message || 'Gagal menghapus kiriman terpilih.',
+      });
+    } finally {
+      setIsBulkDeletingSubmissions(false);
+    }
+  };
+
+  const allFilteredSessionsSelected =
+    filteredSessions.length > 0 &&
+    filteredSessions.every((s) => selectedSessionIds.has(s.id));
+
+  const toggleSessionSelection = (id: string) => {
+    setSelectedSessionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllFilteredSessions = () => {
+    setSelectedSessionIds((prev) => {
+      const next = new Set(prev);
+      if (allFilteredSessionsSelected) {
+        filteredSessions.forEach((s) => next.delete(s.id));
+      } else {
+        filteredSessions.forEach((s) => next.add(s.id));
+      }
+      return next;
+    });
+  };
+
+  const handleBulkDeleteSessions = async () => {
+    const ids = Array.from(selectedSessionIds);
+    if (ids.length === 0) return;
+    if (
+      !window.confirm(
+        `Yakin ingin menghapus ${ids.length} sesi siswa terpilih?`
+      )
+    ) {
+      return;
+    }
+    setIsBulkDeletingSessions(true);
+    try {
+      const deletedCount = await adminDeleteSessionsBulk(adminPin, ids);
+      setSelectedSessionIds(new Set());
+      setActionMessage({
+        type: 'success',
+        text: `${deletedCount} sesi siswa terpilih berhasil dihapus.`,
+      });
+      await loadDashboard(adminPin);
+    } catch (err: any) {
+      setActionMessage({
+        type: 'error',
+        text: err?.message || 'Gagal menghapus sesi terpilih.',
+      });
+    } finally {
+      setIsBulkDeletingSessions(false);
+    }
+  };
+
   const handleSaveExamConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingConfig(true);
@@ -573,6 +707,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'NISN/Absen',
       'Judul Ulangan',
       'Status Eksekusi',
+      'Total Pelanggaran',
       'Nilai Guru',
       'Catatan Guru',
       'Input Stdin',
@@ -580,20 +715,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       'Error Traceback',
       'Kode Python',
     ];
-    const rows = filteredSubmissions.map((c) => [
-      new Date(c.submitted_at).toLocaleString('id-ID'),
-      c.student_name,
-      c.class_name,
-      c.nisn || '-',
-      c.exam_title,
-      c.is_success ? 'Berhasil' : 'Error',
-      c.teacher_score ?? '',
-      c.teacher_notes || '',
-      c.stdin_input,
-      c.output_text,
-      c.error_text || '',
-      c.code,
-    ]);
+    const rows = filteredSubmissions.map((c) => {
+      const sess = sessionByToken.get(c.session_token);
+      return [
+        new Date(c.submitted_at).toLocaleString('id-ID'),
+        c.student_name,
+        c.class_name,
+        c.nisn || '-',
+        c.exam_title,
+        c.is_success ? 'Berhasil' : 'Error',
+        sess ? sess.total_violations : '',
+        c.teacher_score ?? '',
+        c.teacher_notes || '',
+        c.stdin_input,
+        c.output_text,
+        c.error_text || '',
+        c.code,
+      ];
+    });
     downloadCsvFile(
       `Rekap_Codingan_Ulangan_PySmanaba_${new Date().toISOString().slice(0, 10)}.csv`,
       headers,
@@ -950,6 +1089,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* TAB 1: HASIL CODINGAN ULANGAN */}
         {activeTab === 'submissions' && (
           <div className="bg-white border border-[#D7E3F8] rounded-[28px] overflow-hidden shadow-xs">
+            {selectedSubmissionIds.size > 0 && (
+              <div className="px-4 py-3 bg-[#EFF4FA] border-b border-[#D7E3F8] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+                  <span className="px-3 py-1 rounded-full bg-[#0061A4] text-white font-bold">
+                    {selectedSubmissionIds.size} kiriman dipilih
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleAllFilteredSubmissions}
+                    className="text-xs font-semibold text-[#0061A4] hover:underline cursor-pointer"
+                  >
+                    {allFilteredSubmissionsSelected
+                      ? 'Batalkan Pilihan Halaman Ini'
+                      : `Pilih Semua (${filteredSubmissions.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSubmissionIds(new Set())}
+                    className="text-xs font-semibold text-slate-600 hover:underline cursor-pointer"
+                  >
+                    Reset Pilihan
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleBulkDeleteSubmissions}
+                  disabled={isBulkDeletingSubmissions}
+                  className="px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {isBulkDeletingSubmissions
+                      ? 'Menghapus...'
+                      : `Hapus Terpilih (${selectedSubmissionIds.size})`}
+                  </span>
+                </button>
+              </div>
+            )}
+
             {filteredSubmissions.length === 0 ? (
               <div className="p-12 text-center text-sm text-[#535F70]">
                 Belum ada kiriman codingan ulangan harian yang sesuai filter.
@@ -959,78 +1138,123 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="bg-[#EFF4FA] border-b border-[#D7E3F8] text-[#001D36] font-bold">
                     <tr>
+                      <th className="py-3.5 pl-4 pr-2 w-10">
+                        <input
+                          type="checkbox"
+                          checked={allFilteredSubmissionsSelected}
+                          onChange={toggleAllFilteredSubmissions}
+                          title="Pilih semua hasil codingan yang tampil"
+                          className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                        />
+                      </th>
                       <th className="py-3.5 px-4">Waktu Kirim</th>
                       <th className="py-3.5 px-4">Nama Siswa</th>
                       <th className="py-3.5 px-4">Kelas</th>
                       <th className="py-3.5 px-4">NISN/Absen</th>
                       <th className="py-3.5 px-4">Judul Ulangan</th>
                       <th className="py-3.5 px-4 text-center">Status</th>
+                      <th className="py-3.5 px-4 text-center">Pelanggaran</th>
                       <th className="py-3.5 px-4 text-center">Nilai Guru</th>
                       <th className="py-3.5 px-4 text-right">Aksi</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredSubmissions.map((sub) => (
-                      <tr key={sub.id} className="hover:bg-[#F8FAFD]">
-                        <td className="py-3 px-4 text-xs text-[#535F70] whitespace-nowrap">
-                          {new Date(sub.submitted_at).toLocaleString('id-ID')}
-                        </td>
-                        <td className="py-3 px-4 font-bold text-[#001D36]">
-                          {sub.student_name}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="px-2 py-0.5 rounded-full bg-[#D1E4FF]/60 text-[#001D36] text-xs font-semibold">
-                            {sub.class_name}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-xs text-[#535F70]">
-                          {sub.nisn || '-'}
-                        </td>
-                        <td className="py-3 px-4 font-medium text-slate-800 max-w-xs truncate">
-                          {sub.exam_title}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          {sub.is_success ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Berhasil
+                    {filteredSubmissions.map((sub) => {
+                      const isSelected = selectedSubmissionIds.has(sub.id);
+                      const linkedSession = sessionByToken.get(sub.session_token);
+                      const violationCount = linkedSession?.total_violations;
+                      return (
+                        <tr
+                          key={sub.id}
+                          className={
+                            isSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-[#F8FAFD]'
+                          }
+                        >
+                          <td className="py-3 pl-4 pr-2">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSubmissionSelection(sub.id)}
+                              aria-label={`Pilih kiriman ${sub.student_name}`}
+                              className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                            />
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#535F70] whitespace-nowrap">
+                            {new Date(sub.submitted_at).toLocaleString('id-ID')}
+                          </td>
+                          <td className="py-3 px-4 font-bold text-[#001D36]">
+                            {sub.student_name}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 rounded-full bg-[#D1E4FF]/60 text-[#001D36] text-xs font-semibold">
+                              {sub.class_name}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
-                              <XCircle className="w-3.5 h-3.5" />
-                              Error
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          {sub.teacher_score !== null &&
-                          sub.teacher_score !== undefined ? (
-                            <span className="px-2.5 py-0.5 rounded-full bg-[#0061A4] text-white font-mono text-xs font-bold">
-                              {sub.teacher_score}
-                            </span>
-                          ) : (
-                            <span className="text-xs text-slate-400">
-                              Belum dinilai
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                          <button
-                            onClick={() => openInspectModal(sub)}
-                            className="px-3 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white text-xs font-bold cursor-pointer"
-                          >
-                            Periksa & Nilai
-                          </button>
-                          <button
-                            onClick={() => handleDeleteSubmission(sub)}
-                            title="Hapus Kiriman"
-                            className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer align-middle"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td className="py-3 px-4 text-xs text-[#535F70]">
+                            {sub.nisn || '-'}
+                          </td>
+                          <td className="py-3 px-4 font-medium text-slate-800 max-w-xs truncate">
+                            {sub.exam_title}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {sub.is_success ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Berhasil
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
+                                <XCircle className="w-3.5 h-3.5" />
+                                Error
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {violationCount === undefined ? (
+                              <span className="text-xs text-slate-400">-</span>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
+                                  violationCount > 0
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {violationCount > 0 && <ShieldAlert className="w-3 h-3" />}
+                                {violationCount}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {sub.teacher_score !== null &&
+                            sub.teacher_score !== undefined ? (
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#0061A4] text-white font-mono text-xs font-bold">
+                                {sub.teacher_score}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-400">
+                                Belum dinilai
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                            <button
+                              onClick={() => openInspectModal(sub)}
+                              className="px-3 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white text-xs font-bold cursor-pointer"
+                            >
+                              Periksa & Nilai
+                            </button>
+                            <button
+                              onClick={() => handleDeleteSubmission(sub)}
+                              title="Hapus Kiriman"
+                              className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer align-middle"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1041,6 +1265,46 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         {/* TAB 2: REKAP SISWA & KUIS */}
         {activeTab === 'sessions' && (
           <div className="bg-white border border-[#D7E3F8] rounded-[28px] overflow-hidden shadow-xs">
+            {selectedSessionIds.size > 0 && (
+              <div className="px-4 py-3 bg-[#EFF4FA] border-b border-[#D7E3F8] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs sm:text-sm">
+                  <span className="px-3 py-1 rounded-full bg-[#0061A4] text-white font-bold">
+                    {selectedSessionIds.size} sesi dipilih
+                  </span>
+                  <button
+                    type="button"
+                    onClick={toggleAllFilteredSessions}
+                    className="text-xs font-semibold text-[#0061A4] hover:underline cursor-pointer"
+                  >
+                    {allFilteredSessionsSelected
+                      ? 'Batalkan Pilihan Halaman Ini'
+                      : `Pilih Semua (${filteredSessions.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSessionIds(new Set())}
+                    className="text-xs font-semibold text-slate-600 hover:underline cursor-pointer"
+                  >
+                    Reset Pilihan
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleBulkDeleteSessions}
+                  disabled={isBulkDeletingSessions}
+                  className="px-4 py-1.5 rounded-full bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>
+                    {isBulkDeletingSessions
+                      ? 'Menghapus...'
+                      : `Hapus Terpilih (${selectedSessionIds.size})`}
+                  </span>
+                </button>
+              </div>
+            )}
+
             {filteredSessions.length === 0 ? (
               <div className="p-12 text-center text-sm text-[#535F70]">
                 Belum ada data sesi siswa yang sesuai filter.
@@ -1050,6 +1314,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <table className="w-full text-left text-xs sm:text-sm">
                   <thead className="bg-[#EFF4FA] border-b border-[#D7E3F8] text-[#001D36] font-bold">
                     <tr>
+                      <th className="py-3.5 pl-4 pr-2 w-10">
+                        <input
+                          type="checkbox"
+                          checked={allFilteredSessionsSelected}
+                          onChange={toggleAllFilteredSessions}
+                          title="Pilih semua sesi siswa yang tampil"
+                          className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                        />
+                      </th>
                       <th className="py-3.5 px-4">Nama Siswa</th>
                       <th className="py-3.5 px-4">Kelas</th>
                       <th className="py-3.5 px-4">Login & Status</th>
@@ -1071,8 +1344,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           ?.bestScore ?? 0;
                       const subCount =
                         submissionCountByToken.get(sess.session_token) || 0;
+                      const isSelected = selectedSessionIds.has(sess.id);
                       return (
-                        <tr key={sess.id} className="hover:bg-[#F8FAFD]">
+                        <tr
+                          key={sess.id}
+                          className={
+                            isSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-[#F8FAFD]'
+                          }
+                        >
+                          <td className="py-3 pl-4 pr-2">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              onChange={() => toggleSessionSelection(sess.id)}
+                              aria-label={`Pilih sesi ${sess.student_name}`}
+                              className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                            />
+                          </td>
                           <td className="py-3 px-4">
                             <p className="font-bold text-[#001D36]">
                               {sess.student_name}
@@ -1539,6 +1827,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Violations Snapshot for Inspecting Submission */}
+            {(() => {
+              const linkedSess = sessionByToken.get(inspectingSubmission.session_token);
+              if (!linkedSess) return null;
+              const vCount = linkedSess.total_violations || 0;
+              return (
+                <div
+                  className={`p-4 rounded-2xl border space-y-2 ${
+                    vCount > 0
+                      ? 'bg-red-50/70 border-red-200'
+                      : 'bg-emerald-50/50 border-emerald-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`text-xs font-bold uppercase flex items-center gap-1.5 ${
+                        vCount > 0 ? 'text-red-800' : 'text-emerald-800'
+                      }`}
+                    >
+                      <ShieldAlert className="w-4 h-4" />
+                      <span>Pelanggaran Disiplin Sesi Ini</span>
+                    </span>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
+                        vCount > 0
+                          ? 'bg-red-600 text-white'
+                          : 'bg-emerald-600 text-white'
+                      }`}
+                    >
+                      {vCount} Pelanggaran
+                    </span>
+                  </div>
+                  {vCount > 0 && linkedSess.violations_json?.length > 0 ? (
+                    <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                      {linkedSess.violations_json.map((v, idx) => (
+                        <div
+                          key={v.id || idx}
+                          className="p-2 rounded-xl bg-white/80 border border-red-200 text-xs flex justify-between gap-2"
+                        >
+                          <span className="text-red-800">
+                            <strong>[{v.type}]</strong> {v.description}
+                          </span>
+                          <span className="font-mono text-[11px] text-red-600 shrink-0">
+                            {v.timestamp}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-emerald-800">
+                      Siswa patuh Full Screen tanpa pindah tab/aplikasi.
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Admin Re-test Runner */}
             <div className="p-4 rounded-2xl bg-[#EFF4FA] border border-[#D7E3F8] space-y-3">

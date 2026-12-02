@@ -202,6 +202,26 @@ export async function adminDeleteSubmission(
   });
 }
 
+export async function adminDeleteSubmissionsBulk(
+  pin: string,
+  submissionIds: string[]
+): Promise<number> {
+  return callRpc<number>('pysmanaba_admin_delete_submissions_bulk', {
+    p_admin_pin: pin,
+    p_submission_ids: submissionIds,
+  });
+}
+
+export async function adminDeleteSessionsBulk(
+  pin: string,
+  sessionIds: string[]
+): Promise<number> {
+  return callRpc<number>('pysmanaba_admin_delete_sessions_bulk', {
+    p_admin_pin: pin,
+    p_session_ids: sessionIds,
+  });
+}
+
 export async function adminClearAll(
   pin: string,
   target: 'sessions' | 'submissions' | 'all'
