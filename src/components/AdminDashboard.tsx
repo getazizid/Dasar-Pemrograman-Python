@@ -364,14 +364,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const availableClasses = useMemo(() => {
     const set = new Set<string>();
-    dashboard.sessions.forEach((s) => {
-      if (s.class_name) set.add(s.class_name.trim());
-    });
-    dashboard.submissions.forEach((c) => {
-      if (c.class_name) set.add(c.class_name.trim());
-    });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [dashboard.sessions, dashboard.submissions]);
+    if (activeTab === 'submissions') {
+      dashboard.submissions.forEach((c) => {
+        if (c.class_name) set.add(c.class_name.trim());
+      });
+    } else if (activeTab === 'sessions') {
+      dashboard.sessions.forEach((s) => {
+        if (s.class_name) set.add(s.class_name.trim());
+      });
+    } else if (activeTab === 'violations') {
+      dashboard.sessions
+        .filter((s) => s.total_violations > 0)
+        .forEach((s) => {
+          if (s.class_name) set.add(s.class_name.trim());
+        });
+    }
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, 'id', { numeric: true })
+    );
+  }, [activeTab, dashboard.sessions, dashboard.submissions]);
+
+  useEffect(() => {
+    if (selectedClass !== 'ALL' && !availableClasses.includes(selectedClass)) {
+      setSelectedClass('ALL');
+    }
+  }, [selectedClass, availableClasses]);
 
   const submissionCountByToken = useMemo(() => {
     const map = new Map<string, number>();
