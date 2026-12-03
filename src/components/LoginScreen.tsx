@@ -115,10 +115,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             SMA NEGERI 1 BATU • MATA PELAJARAN INFORMATIKA
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold text-[#001D36] mt-1 tracking-tight">
-            Pemrograman Dasar Python
+            Pemrograman Python
           </h1>
           <p className="text-sm text-[#535F70] mt-1">
-            Modul Pembelajaran Interaktif Dasar Pemrograman Python & Kuis Terkunci
+            Modul Pembelajaran Interaktif Pemrograman Python & Kuis Terkunci
           </p>
         </div>
 

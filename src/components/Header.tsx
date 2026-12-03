@@ -66,7 +66,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
               </div>
               <p className="text-[10px] text-[#535F70] font-medium hidden md:block leading-none">
-                Pemrograman Dasar Python
+                Pemrograman Python
               </p>
             </div>
           </div>

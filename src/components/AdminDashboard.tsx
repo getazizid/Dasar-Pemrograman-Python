@@ -928,7 +928,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ];
     });
     downloadCsvFile(
-      `Rekap_Siswa_PySmanaba_${new Date().toISOString().slice(0, 10)}.csv`,
+      `Rekap_Siswa_Pemrograman_Python_${new Date().toISOString().slice(0, 10)}.csv`,
       headers,
       rows
     );
@@ -969,7 +969,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       ];
     });
     downloadCsvFile(
-      `Rekap_Codingan_Ulangan_PySmanaba_${new Date().toISOString().slice(0, 10)}.csv`,
+      `Rekap_Codingan_Ulangan_Pemrograman_Python_${new Date().toISOString().slice(0, 10)}.csv`,
       headers,
       rows
     );
@@ -1002,7 +1002,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               SMAN 1 BATU • PANEL GURU
             </p>
             <h1 className="text-2xl font-bold text-[#001D36] mt-1">
-              Halaman Admin & Rekap Ulangan
+              Admin Pemrograman Python
             </h1>
             <p className="text-xs text-[#535F70] mt-1">
               Masuk menggunakan PIN Guru untuk memeriksa hasil codingan, nilai kuis, dan log pelanggaran siswa.
@@ -1101,7 +1101,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm sm:text-base font-extrabold text-[#001D36]">
-                  Admin Rekap PySmanaba
+                  Admin Pemrograman Python
                 </h1>
                 {dashboard.examConfig?.hide_material && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
