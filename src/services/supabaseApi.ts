@@ -158,6 +158,24 @@ export async function getStudentSubmissions(
   }
 }
 
+export async function checkStudentAlreadySubmitted(
+  student: Student,
+  examTitle: string
+): Promise<boolean> {
+  if (!isSupabaseConfigured()) return false;
+  try {
+    const res = await callRpc<boolean>('pysmanaba_check_already_submitted', {
+      p_session_token: student.sessionToken,
+      p_student_name: student.name,
+      p_class_name: student.className,
+      p_exam_title: examTitle,
+    });
+    return Boolean(res);
+  } catch {
+    return false;
+  }
+}
+
 export async function adminVerifyPin(pin: string): Promise<boolean> {
   return callRpc<boolean>('pysmanaba_admin_verify_pin', { p_admin_pin: pin });
 }

@@ -12,6 +12,7 @@ import {
 import { AppPreviewPanel } from './AppPreviewPanel';
 import { ExamConfig, Student, StudentSubmissionSummary } from '../types';
 import {
+  checkStudentAlreadySubmitted,
   fetchExamConfig,
   getStudentSubmissions,
   isSupabaseConfigured,
@@ -35,6 +36,8 @@ import {
   Clock,
   FileSpreadsheet,
   RefreshCw,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 
 const COMPILER_TEMPLATES = [
@@ -283,6 +286,8 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
   );
   const [examTitleEdited, setExamTitleEdited] = useState(false);
   const [isSubmittingExam, setIsSubmittingExam] = useState(false);
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [showSubmitConfirmModal, setShowSubmitConfirmModal] = useState(false);
   const [submitFeedback, setSubmitFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -343,17 +348,29 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
         fetchExamConfig(),
         getStudentSubmissions(student.sessionToken),
       ]);
+      const activeTitle =
+        cfg?.is_exam_active && cfg.exam_title
+          ? cfg.exam_title
+          : !examTitleEdited && cfg?.exam_title
+          ? cfg.exam_title
+          : examTitle;
+
       if (cfg) {
         setExamConfig(cfg);
-        if (!examTitleEdited && cfg.exam_title) {
+        if (cfg.is_exam_active && cfg.exam_title) {
+          setExamTitle(cfg.exam_title);
+        } else if (!examTitleEdited && cfg.exam_title) {
           setExamTitle(cfg.exam_title);
         }
       }
       setStudentSubmissions(subs);
+
+      const already = await checkStudentAlreadySubmitted(student, activeTitle);
+      setHasSubmitted(already || subs.length > 0);
     } finally {
       setLoadingSubmissions(false);
     }
-  }, [student.sessionToken, examTitleEdited]);
+  }, [student, examTitleEdited, examTitle]);
 
   useEffect(() => {
     loadExamAndHistory();
@@ -494,9 +511,17 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
     setTerminalInputValue('');
   };
 
-  const handleSubmitExam = async () => {
+  const handleRequestSubmitExam = () => {
     setSubmitFeedback(null);
     setPendingInputPrompt(null);
+
+    if (hasSubmitted) {
+      setSubmitFeedback({
+        type: 'error',
+        message: 'Anda sudah mengirim jawaban untuk ulangan ini (maksimal 1 kali kirim per siswa).',
+      });
+      return;
+    }
 
     if (!code.trim()) {
       setSubmitFeedback({
@@ -513,6 +538,20 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
       });
       return;
     }
+
+    setShowSubmitConfirmModal(true);
+  };
+
+  const handleConfirmSubmitExam = async () => {
+    setShowSubmitConfirmModal(false);
+    setSubmitFeedback(null);
+    setPendingInputPrompt(null);
+
+    if (hasSubmitted) return;
+
+    const effectiveTitle = examConfig?.is_exam_active
+      ? examConfig.exam_title || 'Ulangan Harian Python'
+      : examTitle.trim() || examConfig?.exam_title || 'Ulangan Harian Python';
 
     setIsSubmittingExam(true);
     try {
@@ -535,7 +574,7 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
         execResult.rawOutput || execResult.output.join('\n') || uiSummary;
       await submitPythonCode({
         student,
-        examTitle: examTitle.trim() || examConfig?.exam_title || 'Ulangan Harian Python',
+        examTitle: effectiveTitle,
         code,
         stdinInput: stdinText,
         outputText,
@@ -550,6 +589,7 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
         second: '2-digit',
       });
 
+      setHasSubmitted(true);
       setSubmitFeedback({
         type: 'success',
         message: `Jawaban berhasil dikirim ke Halaman Admin Guru pada ${waktu} atas nama ${student.name} (${student.className}).`,
@@ -558,9 +598,13 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
       const updatedSubs = await getStudentSubmissions(student.sessionToken);
       setStudentSubmissions(updatedSubs);
     } catch (err: any) {
+      const msg = err?.message || 'Terjadi kesalahan jaringan.';
+      if (msg.toLowerCase().includes('sudah mengirim')) {
+        setHasSubmitted(true);
+      }
       setSubmitFeedback({
         type: 'error',
-        message: `Gagal mengirim jawaban: ${err?.message || 'Terjadi kesalahan jaringan.'}`,
+        message: `Gagal mengirim jawaban: ${msg}`,
       });
     } finally {
       setIsSubmittingExam(false);
@@ -727,17 +771,13 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
 
             <div className="w-full md:w-72 shrink-0">
               <label className="block text-[11px] font-bold text-emerald-900 uppercase tracking-wide mb-1">
-                Judul / Nomor Soal Ulangan
+                Judul Ulangan (Terkunci oleh Guru)
               </label>
               <input
                 type="text"
-                value={examTitle}
-                onChange={(e) => {
-                  setExamTitle(e.target.value);
-                  setExamTitleEdited(true);
-                }}
-                placeholder="Contoh: UH 1 - Soal No. 1"
-                className="w-full px-3.5 py-2 rounded-xl bg-white border border-emerald-300 focus:border-emerald-600 text-xs sm:text-sm font-semibold text-slate-800 outline-none"
+                readOnly
+                value={examConfig.exam_title || examTitle}
+                className="w-full px-3.5 py-2 rounded-xl bg-emerald-100/70 border border-emerald-300 text-xs sm:text-sm font-semibold text-emerald-950 outline-none cursor-not-allowed"
               />
             </div>
           </div>
@@ -830,15 +870,38 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
             )}
 
             <button
-              onClick={handleSubmitExam}
-              disabled={isSubmittingExam || isRunning}
-              className="px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center gap-2 shadow-md hover:shadow-lg transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              onClick={handleRequestSubmitExam}
+              disabled={isSubmittingExam || isRunning || hasSubmitted}
+              className={`px-5 py-3 rounded-full font-bold text-sm flex items-center gap-2 shadow-md transition-all ${
+                hasSubmitted
+                  ? 'bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-none cursor-not-allowed'
+                  : 'bg-emerald-600 hover:bg-emerald-700 text-white hover:shadow-lg active:scale-95 cursor-pointer disabled:opacity-50'
+              }`}
             >
-              <Send className="w-4 h-4" />
-              <span>{isSubmittingExam ? 'Mengirim...' : 'Kirim Jawaban Ulangan'}</span>
+              {hasSubmitted ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                  <span>Jawaban Sudah Terkirim (1/1)</span>
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4" />
+                  <span>{isSubmittingExam ? 'Mengirim...' : 'Kirim Jawaban Ulangan'}</span>
+                </>
+              )}
             </button>
           </div>
         </div>
+
+        {/* Already Submitted Notice */}
+        {hasSubmitted && (
+          <div className="mt-4 p-3.5 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-950 text-xs sm:text-sm flex items-start gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+            <span>
+              <strong>Status Pengiriman: Sudah Terkirim (1/1).</strong> Setiap siswa hanya dapat mengirim jawaban 1 kali. Jika perlu kirim ulang, hubungi Guru untuk menghapus kiriman sebelumnya di Halaman Admin.
+            </span>
+          </div>
+        )}
 
         {/* If exam banner hidden, still allow editing Judul Soal */}
         {!examConfig?.is_exam_active && (
@@ -1330,6 +1393,91 @@ export const PythonPlayground: React.FC<PythonPlaygroundProps> = ({
           </div>
         )}
       </div>
+
+      {/* Confirmation Modal Before Submitting Exam Answer */}
+      {showSubmitConfirmModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="w-full max-w-md bg-white border border-[#D7E3F8] rounded-[28px] p-6 sm:p-7 shadow-2xl space-y-5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-[#001D36]">
+                    Konfirmasi Kirim Jawaban Ulangan
+                  </h3>
+                  <p className="text-xs text-[#535F70]">
+                    Periksa data Anda sebelum mengirim
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSubmitConfirmModal(false)}
+                className="p-1.5 rounded-full text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#F8FAFD] border border-[#D7E3F8] space-y-1.5 text-xs sm:text-sm">
+              <div className="flex justify-between gap-2">
+                <span className="text-[#535F70]">Nama Siswa:</span>
+                <span className="font-bold text-[#001D36] text-right">{student.name}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#535F70]">Kelas:</span>
+                <span className="font-bold text-[#001D36] text-right">{student.className}</span>
+              </div>
+              {student.nisn && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-[#535F70]">NISN / Absen:</span>
+                  <span className="font-semibold text-[#001D36] text-right">{student.nisn}</span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-[#535F70]">Judul Ulangan:</span>
+                <span className="font-bold text-[#0061A4] text-right">
+                  {examConfig?.is_exam_active
+                    ? examConfig.exam_title || 'Ulangan Harian Python'
+                    : examTitle.trim() || 'Ulangan Harian Python'}
+                </span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#535F70]">Jumlah Baris Kode:</span>
+                <span className="font-mono font-bold text-[#001D36] text-right">
+                  {code.split('\n').length} baris
+                </span>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 leading-relaxed">
+              <strong>Perhatian:</strong> Setiap siswa hanya dapat mengirim jawaban{' '}
+              <strong>1 kali</strong> dan tidak dapat mengirim ulang setelah dikirim. Pastikan kode sudah dijalankan dan diperiksa dengan benar.
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowSubmitConfirmModal(false)}
+                className="px-4 py-2.5 rounded-full bg-white hover:bg-slate-100 border border-slate-300 text-xs sm:text-sm font-semibold text-slate-700 cursor-pointer"
+              >
+                Batal, Periksa Lagi
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSubmitExam}
+                className="px-5 py-2.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-sm cursor-pointer"
+              >
+                <Send className="w-4 h-4" />
+                <span>Ya, Kirim Sekarang</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );
