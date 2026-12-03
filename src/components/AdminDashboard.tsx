@@ -82,6 +82,108 @@ function downloadCsvFile(filename: string, headers: string[], rows: unknown[][])
   URL.revokeObjectURL(url);
 }
 
+interface PaginationBarProps {
+  currentPage: number;
+  totalItems: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (size: number) => void;
+}
+
+const PaginationBar: React.FC<PaginationBarProps> = ({
+  currentPage,
+  totalItems,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
+}) => {
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIdx = totalItems === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const endIdx = Math.min(totalItems, safePage * pageSize);
+
+  const pageNumbers = useMemo<(number | 'ellipsis')[]>(() => {
+    if (totalPages <= 7) {
+      return Array.from({ length: totalPages }, (_, i) => i + 1);
+    }
+    const pages: (number | 'ellipsis')[] = [1];
+    const left = Math.max(2, safePage - 1);
+    const right = Math.min(totalPages - 1, safePage + 1);
+
+    if (left > 2) pages.push('ellipsis');
+    for (let p = left; p <= right; p++) pages.push(p);
+    if (right < totalPages - 1) pages.push('ellipsis');
+    pages.push(totalPages);
+    return pages;
+  }, [totalPages, safePage]);
+
+  return (
+    <div className="px-4 py-3 bg-[#F8FAFD] border-t border-[#D7E3F8] flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#535F70]">
+      <div className="flex items-center gap-3 flex-wrap justify-center sm:justify-start">
+        <span>
+          Menampilkan <strong className="text-[#001D36]">{startIdx}–{endIdx}</strong> dari{' '}
+          <strong className="text-[#001D36]">{totalItems}</strong> data
+        </span>
+        <label className="inline-flex items-center gap-1.5">
+          <span>Per halaman:</span>
+          <select
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            className="h-8 px-2 rounded-lg bg-white border border-[#D7E3F8] text-xs font-semibold text-[#001D36] outline-none cursor-pointer"
+          >
+            {[10, 25, 50, 100].map((size) => (
+              <option key={size} value={size}>
+                {size}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="flex items-center gap-1 flex-wrap justify-center">
+        <button
+          type="button"
+          disabled={safePage <= 1}
+          onClick={() => onPageChange(safePage - 1)}
+          className="px-3 py-1.5 rounded-full bg-white border border-[#D7E3F8] text-xs font-semibold text-[#001D36] hover:bg-[#EFF4FA] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Sebelumnya
+        </button>
+
+        {pageNumbers.map((item, idx) =>
+          item === 'ellipsis' ? (
+            <span key={`e-${idx}`} className="px-2 text-slate-400 select-none">
+              ...
+            </span>
+          ) : (
+            <button
+              key={item}
+              type="button"
+              onClick={() => onPageChange(item)}
+              className={`min-w-[32px] h-8 px-2 rounded-full text-xs font-bold transition-all cursor-pointer ${
+                item === safePage
+                  ? 'bg-[#0061A4] text-white shadow-xs'
+                  : 'bg-white border border-[#D7E3F8] text-[#001D36] hover:bg-[#EFF4FA]'
+              }`}
+            >
+              {item}
+            </button>
+          )
+        )}
+
+        <button
+          type="button"
+          disabled={safePage >= totalPages}
+          onClick={() => onPageChange(safePage + 1)}
+          className="px-3 py-1.5 rounded-full bg-white border border-[#D7E3F8] text-xs font-semibold text-[#001D36] hover:bg-[#EFF4FA] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+        >
+          Berikutnya
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onBackToStudent,
 }) => {
@@ -322,6 +424,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return filteredSessions.filter((s) => s.total_violations > 0);
   }, [filteredSessions]);
 
+  // Pagination states & sliced lists
+  const [pageSize, setPageSize] = useState<number>(10);
+  const [submissionsPage, setSubmissionsPage] = useState<number>(1);
+  const [sessionsPage, setSessionsPage] = useState<number>(1);
+  const [violationsPage, setViolationsPage] = useState<number>(1);
+
+  useEffect(() => {
+    setSubmissionsPage(1);
+    setSessionsPage(1);
+    setViolationsPage(1);
+  }, [searchQuery, selectedClass, pageSize]);
+
+  const submissionsTotalPages = Math.max(1, Math.ceil(filteredSubmissions.length / pageSize));
+  const safeSubmissionsPage = Math.min(submissionsPage, submissionsTotalPages);
+  const paginatedSubmissions = useMemo(() => {
+    const start = (safeSubmissionsPage - 1) * pageSize;
+    return filteredSubmissions.slice(start, start + pageSize);
+  }, [filteredSubmissions, safeSubmissionsPage, pageSize]);
+
+  const sessionsTotalPages = Math.max(1, Math.ceil(filteredSessions.length / pageSize));
+  const safeSessionsPage = Math.min(sessionsPage, sessionsTotalPages);
+  const paginatedSessions = useMemo(() => {
+    const start = (safeSessionsPage - 1) * pageSize;
+    return filteredSessions.slice(start, start + pageSize);
+  }, [filteredSessions, safeSessionsPage, pageSize]);
+
+  const violationsTotalPages = Math.max(1, Math.ceil(filteredViolationSessions.length / pageSize));
+  const safeViolationsPage = Math.min(violationsPage, violationsTotalPages);
+  const paginatedViolationSessions = useMemo(() => {
+    const start = (safeViolationsPage - 1) * pageSize;
+    return filteredViolationSessions.slice(start, start + pageSize);
+  }, [filteredViolationSessions, safeViolationsPage, pageSize]);
+
   const kpis = useMemo(() => {
     const totalSessions = dashboard.sessions.length;
     const completedCertificates = dashboard.sessions.filter(
@@ -503,6 +638,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const allPageSubmissionsSelected =
+    paginatedSubmissions.length > 0 &&
+    paginatedSubmissions.every((s) => selectedSubmissionIds.has(s.id));
+
   const allFilteredSubmissionsSelected =
     filteredSubmissions.length > 0 &&
     filteredSubmissions.every((s) => selectedSubmissionIds.has(s.id));
@@ -512,6 +651,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  };
+
+  const togglePageSubmissions = () => {
+    setSelectedSubmissionIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSubmissionsSelected) {
+        paginatedSubmissions.forEach((s) => next.delete(s.id));
+      } else {
+        paginatedSubmissions.forEach((s) => next.add(s.id));
+      }
       return next;
     });
   };
@@ -557,6 +708,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const allPageSessionsSelected =
+    paginatedSessions.length > 0 &&
+    paginatedSessions.every((s) => selectedSessionIds.has(s.id));
+
   const allFilteredSessionsSelected =
     filteredSessions.length > 0 &&
     filteredSessions.every((s) => selectedSessionIds.has(s.id));
@@ -566,6 +721,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  };
+
+  const togglePageSessions = () => {
+    setSelectedSessionIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSessionsSelected) {
+        paginatedSessions.forEach((s) => next.delete(s.id));
+      } else {
+        paginatedSessions.forEach((s) => next.add(s.id));
+      }
       return next;
     });
   };
@@ -1152,7 +1319,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="text-xs font-semibold text-[#0061A4] hover:underline cursor-pointer"
                   >
                     {allFilteredSubmissionsSelected
-                      ? 'Batalkan Pilihan Halaman Ini'
+                      ? 'Batalkan Semua Pilihan'
                       : `Pilih Semua (${filteredSubmissions.length})`}
                   </button>
                   <button
@@ -1185,130 +1352,140 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Belum ada kiriman codingan ulangan harian yang sesuai filter.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-[#EFF4FA] border-b border-[#D7E3F8] text-[#001D36] font-bold">
-                    <tr>
-                      <th className="py-3.5 pl-4 pr-2 w-10">
-                        <input
-                          type="checkbox"
-                          checked={allFilteredSubmissionsSelected}
-                          onChange={toggleAllFilteredSubmissions}
-                          title="Pilih semua hasil codingan yang tampil"
-                          className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
-                        />
-                      </th>
-                      <th className="py-3.5 px-4">Waktu Kirim</th>
-                      <th className="py-3.5 px-4">Nama Siswa</th>
-                      <th className="py-3.5 px-4">Kelas</th>
-                      <th className="py-3.5 px-4">NISN/Absen</th>
-                      <th className="py-3.5 px-4">Judul Ulangan</th>
-                      <th className="py-3.5 px-4 text-center">Status</th>
-                      <th className="py-3.5 px-4 text-center">Pelanggaran</th>
-                      <th className="py-3.5 px-4 text-center">Nilai Guru</th>
-                      <th className="py-3.5 px-4 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredSubmissions.map((sub) => {
-                      const isSelected = selectedSubmissionIds.has(sub.id);
-                      const linkedSession = sessionByToken.get(sub.session_token);
-                      const violationCount = linkedSession?.total_violations;
-                      return (
-                        <tr
-                          key={sub.id}
-                          className={
-                            isSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-[#F8FAFD]'
-                          }
-                        >
-                          <td className="py-3 pl-4 pr-2">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSubmissionSelection(sub.id)}
-                              aria-label={`Pilih kiriman ${sub.student_name}`}
-                              className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
-                            />
-                          </td>
-                          <td className="py-3 px-4 text-xs text-[#535F70] whitespace-nowrap">
-                            {new Date(sub.submitted_at).toLocaleString('id-ID')}
-                          </td>
-                          <td className="py-3 px-4 font-bold text-[#001D36]">
-                            {sub.student_name}
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 rounded-full bg-[#D1E4FF]/60 text-[#001D36] text-xs font-semibold">
-                              {sub.class_name}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-xs text-[#535F70]">
-                            {sub.nisn || '-'}
-                          </td>
-                          <td className="py-3 px-4 font-medium text-slate-800 max-w-xs truncate">
-                            {sub.exam_title}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            {sub.is_success ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                Berhasil
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="bg-[#EFF4FA] border-b border-[#D7E3F8] text-[#001D36] font-bold">
+                      <tr>
+                        <th className="py-3.5 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            checked={allPageSubmissionsSelected}
+                            onChange={togglePageSubmissions}
+                            title="Pilih semua baris di halaman ini"
+                            className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                          />
+                        </th>
+                        <th className="py-3.5 px-4">Waktu Kirim</th>
+                        <th className="py-3.5 px-4">Nama Siswa</th>
+                        <th className="py-3.5 px-4">Kelas</th>
+                        <th className="py-3.5 px-4">NISN/Absen</th>
+                        <th className="py-3.5 px-4">Judul Ulangan</th>
+                        <th className="py-3.5 px-4 text-center">Status</th>
+                        <th className="py-3.5 px-4 text-center">Pelanggaran</th>
+                        <th className="py-3.5 px-4 text-center">Nilai Guru</th>
+                        <th className="py-3.5 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedSubmissions.map((sub) => {
+                        const isSelected = selectedSubmissionIds.has(sub.id);
+                        const linkedSession = sessionByToken.get(sub.session_token);
+                        const violationCount = linkedSession?.total_violations;
+                        return (
+                          <tr
+                            key={sub.id}
+                            className={
+                              isSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-[#F8FAFD]'
+                            }
+                          >
+                            <td className="py-3 pl-4 pr-2">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSubmissionSelection(sub.id)}
+                                aria-label={`Pilih kiriman ${sub.student_name}`}
+                                className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                              />
+                            </td>
+                            <td className="py-3 px-4 text-xs text-[#535F70] whitespace-nowrap">
+                              {new Date(sub.submitted_at).toLocaleString('id-ID')}
+                            </td>
+                            <td className="py-3 px-4 font-bold text-[#001D36]">
+                              {sub.student_name}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="px-2 py-0.5 rounded-full bg-[#D1E4FF]/60 text-[#001D36] text-xs font-semibold">
+                                {sub.class_name}
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
-                                <XCircle className="w-3.5 h-3.5" />
-                                Error
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            {violationCount === undefined ? (
-                              <span className="text-xs text-slate-400">-</span>
-                            ) : (
-                              <span
-                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
-                                  violationCount > 0
-                                    ? 'bg-red-100 text-red-700'
-                                    : 'bg-emerald-50 text-emerald-700'
-                                }`}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-[#535F70]">
+                              {sub.nisn || '-'}
+                            </td>
+                            <td className="py-3 px-4 font-medium text-slate-800 max-w-xs truncate">
+                              {sub.exam_title}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              {sub.is_success ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Berhasil
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-bold">
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  Error
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              {violationCount === undefined ? (
+                                <span className="text-xs text-slate-400">-</span>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
+                                    violationCount > 0
+                                      ? 'bg-red-100 text-red-700'
+                                      : 'bg-emerald-50 text-emerald-700'
+                                  }`}
+                                >
+                                  {violationCount > 0 && <ShieldAlert className="w-3 h-3" />}
+                                  {violationCount}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              {sub.teacher_score !== null &&
+                              sub.teacher_score !== undefined ? (
+                                <span className="px-2.5 py-0.5 rounded-full bg-[#0061A4] text-white font-mono text-xs font-bold">
+                                  {sub.teacher_score}
+                                </span>
+                              ) : (
+                                <span className="text-xs text-slate-400">
+                                  Belum dinilai
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              <button
+                                onClick={() => openInspectModal(sub)}
+                                className="px-3 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white text-xs font-bold cursor-pointer"
                               >
-                                {violationCount > 0 && <ShieldAlert className="w-3 h-3" />}
-                                {violationCount}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            {sub.teacher_score !== null &&
-                            sub.teacher_score !== undefined ? (
-                              <span className="px-2.5 py-0.5 rounded-full bg-[#0061A4] text-white font-mono text-xs font-bold">
-                                {sub.teacher_score}
-                              </span>
-                            ) : (
-                              <span className="text-xs text-slate-400">
-                                Belum dinilai
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                            <button
-                              onClick={() => openInspectModal(sub)}
-                              className="px-3 py-1.5 rounded-full bg-[#0061A4] hover:bg-[#004e84] text-white text-xs font-bold cursor-pointer"
-                            >
-                              Periksa & Nilai
-                            </button>
-                            <button
-                              onClick={() => handleDeleteSubmission(sub)}
-                              title="Hapus Kiriman"
-                              className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer align-middle"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                                Periksa & Nilai
+                              </button>
+                              <button
+                                onClick={() => handleDeleteSubmission(sub)}
+                                title="Hapus Kiriman"
+                                className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer align-middle"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <PaginationBar
+                  currentPage={safeSubmissionsPage}
+                  totalItems={filteredSubmissions.length}
+                  pageSize={pageSize}
+                  onPageChange={setSubmissionsPage}
+                  onPageSizeChange={setPageSize}
+                />
+              </>
             )}
           </div>
         )}
@@ -1328,7 +1505,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     className="text-xs font-semibold text-[#0061A4] hover:underline cursor-pointer"
                   >
                     {allFilteredSessionsSelected
-                      ? 'Batalkan Pilihan Halaman Ini'
+                      ? 'Batalkan Semua Pilihan'
                       : `Pilih Semua (${filteredSessions.length})`}
                   </button>
                   <button
@@ -1361,135 +1538,145 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Belum ada data sesi siswa yang sesuai filter.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs sm:text-sm">
-                  <thead className="bg-[#EFF4FA] border-b border-[#D7E3F8] text-[#001D36] font-bold">
-                    <tr>
-                      <th className="py-3.5 pl-4 pr-2 w-10">
-                        <input
-                          type="checkbox"
-                          checked={allFilteredSessionsSelected}
-                          onChange={toggleAllFilteredSessions}
-                          title="Pilih semua sesi siswa yang tampil"
-                          className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
-                        />
-                      </th>
-                      <th className="py-3.5 px-4">Nama Siswa</th>
-                      <th className="py-3.5 px-4">Kelas</th>
-                      <th className="py-3.5 px-4">Login & Status</th>
-                      <th className="py-3.5 px-3 text-center">B1</th>
-                      <th className="py-3.5 px-3 text-center">B2</th>
-                      <th className="py-3.5 px-3 text-center">B3</th>
-                      <th className="py-3.5 px-3 text-center">B4</th>
-                      <th className="py-3.5 px-4 text-center">Rata-rata</th>
-                      <th className="py-3.5 px-4 text-center">Sertifikat</th>
-                      <th className="py-3.5 px-4 text-center">Pelanggaran</th>
-                      <th className="py-3.5 px-4 text-center">Kirim Kode</th>
-                      <th className="py-3.5 px-4 text-right">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredSessions.map((sess) => {
-                      const getScore = (id: number) =>
-                        sess.progress_json?.find((p) => p.chapterId === id)
-                          ?.bestScore ?? 0;
-                      const subCount =
-                        submissionCountByToken.get(sess.session_token) || 0;
-                      const isSelected = selectedSessionIds.has(sess.id);
-                      return (
-                        <tr
-                          key={sess.id}
-                          className={
-                            isSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-[#F8FAFD]'
-                          }
-                        >
-                          <td className="py-3 pl-4 pr-2">
-                            <input
-                              type="checkbox"
-                              checked={isSelected}
-                              onChange={() => toggleSessionSelection(sess.id)}
-                              aria-label={`Pilih sesi ${sess.student_name}`}
-                              className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
-                            />
-                          </td>
-                          <td className="py-3 px-4">
-                            <p className="font-bold text-[#001D36]">
-                              {sess.student_name}
-                            </p>
-                            {sess.nisn && (
-                              <p className="text-[11px] text-[#535F70]">
-                                NISN: {sess.nisn}
-                              </p>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className="px-2 py-0.5 rounded-full bg-[#D1E4FF]/60 text-[#001D36] text-xs font-semibold">
-                              {sess.class_name}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 space-y-1">
-                            <p className="text-[11px] text-[#535F70] whitespace-nowrap">
-                              {new Date(sess.login_at).toLocaleString('id-ID')}
-                            </p>
-                            {getSessionStatusBadge(sess.end_reason)}
-                          </td>
-                          {[1, 2, 3, 4].map((chId) => (
-                            <td
-                              key={chId}
-                              className="py-3 px-3 text-center font-mono text-xs font-semibold"
-                            >
-                              {getScore(chId)}
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead className="bg-[#EFF4FA] border-b border-[#D7E3F8] text-[#001D36] font-bold">
+                      <tr>
+                        <th className="py-3.5 pl-4 pr-2 w-10">
+                          <input
+                            type="checkbox"
+                            checked={allPageSessionsSelected}
+                            onChange={togglePageSessions}
+                            title="Pilih semua baris di halaman ini"
+                            className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                          />
+                        </th>
+                        <th className="py-3.5 px-4">Nama Siswa</th>
+                        <th className="py-3.5 px-4">Kelas</th>
+                        <th className="py-3.5 px-4">Login & Status</th>
+                        <th className="py-3.5 px-3 text-center">B1</th>
+                        <th className="py-3.5 px-3 text-center">B2</th>
+                        <th className="py-3.5 px-3 text-center">B3</th>
+                        <th className="py-3.5 px-3 text-center">B4</th>
+                        <th className="py-3.5 px-4 text-center">Rata-rata</th>
+                        <th className="py-3.5 px-4 text-center">Sertifikat</th>
+                        <th className="py-3.5 px-4 text-center">Pelanggaran</th>
+                        <th className="py-3.5 px-4 text-center">Kirim Kode</th>
+                        <th className="py-3.5 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedSessions.map((sess) => {
+                        const getScore = (id: number) =>
+                          sess.progress_json?.find((p) => p.chapterId === id)
+                            ?.bestScore ?? 0;
+                        const subCount =
+                          submissionCountByToken.get(sess.session_token) || 0;
+                        const isSelected = selectedSessionIds.has(sess.id);
+                        return (
+                          <tr
+                            key={sess.id}
+                            className={
+                              isSelected ? 'bg-blue-50/60 hover:bg-blue-50' : 'hover:bg-[#F8FAFD]'
+                            }
+                          >
+                            <td className="py-3 pl-4 pr-2">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => toggleSessionSelection(sess.id)}
+                                aria-label={`Pilih sesi ${sess.student_name}`}
+                                className="w-4 h-4 rounded text-[#0061A4] cursor-pointer align-middle"
+                              />
                             </td>
-                          ))}
-                          <td className="py-3 px-4 text-center font-mono font-bold text-[#0061A4]">
-                            {sess.average_score}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            {sess.is_course_completed ? (
-                              <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                                Lulus
+                            <td className="py-3 px-4">
+                              <p className="font-bold text-[#001D36]">
+                                {sess.student_name}
+                              </p>
+                              {sess.nisn && (
+                                <p className="text-[11px] text-[#535F70]">
+                                  NISN: {sess.nisn}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="px-2 py-0.5 rounded-full bg-[#D1E4FF]/60 text-[#001D36] text-xs font-semibold">
+                                {sess.class_name}
                               </span>
-                            ) : (
-                              <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-semibold">
-                                {sess.completed_chapters}/{sess.total_chapters}
+                            </td>
+                            <td className="py-3 px-4 space-y-1">
+                              <p className="text-[11px] text-[#535F70] whitespace-nowrap">
+                                {new Date(sess.login_at).toLocaleString('id-ID')}
+                              </p>
+                              {getSessionStatusBadge(sess.end_reason)}
+                            </td>
+                            {[1, 2, 3, 4].map((chId) => (
+                              <td
+                                key={chId}
+                                className="py-3 px-3 text-center font-mono text-xs font-semibold"
+                              >
+                                {getScore(chId)}
+                              </td>
+                            ))}
+                            <td className="py-3 px-4 text-center font-mono font-bold text-[#0061A4]">
+                              {sess.average_score}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              {sess.is_course_completed ? (
+                                <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                  Lulus
+                                </span>
+                              ) : (
+                                <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-xs font-semibold">
+                                  {sess.completed_chapters}/{sess.total_chapters}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-center">
+                              <span
+                                className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
+                                  sess.total_violations > 0
+                                    ? 'bg-red-100 text-red-700'
+                                    : 'bg-emerald-50 text-emerald-700'
+                                }`}
+                              >
+                                {sess.total_violations}
                               </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 text-center">
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
-                                sess.total_violations > 0
-                                  ? 'bg-red-100 text-red-700'
-                                  : 'bg-emerald-50 text-emerald-700'
-                              }`}
-                            >
-                              {sess.total_violations}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-center font-mono text-xs font-bold text-[#001D36]">
-                            {subCount}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                            <button
-                              onClick={() => setSelectedSession(sess)}
-                              className="px-3 py-1.5 rounded-full bg-[#EFF4FA] hover:bg-[#D1E4FF] text-[#0061A4] text-xs font-bold cursor-pointer"
-                            >
-                              Detail
-                            </button>
-                            <button
-                              onClick={() => handleDeleteSession(sess)}
-                              title="Hapus Sesi"
-                              className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer align-middle"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                            </td>
+                            <td className="py-3 px-4 text-center font-mono text-xs font-bold text-[#001D36]">
+                              {subCount}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              <button
+                                onClick={() => setSelectedSession(sess)}
+                                className="px-3 py-1.5 rounded-full bg-[#EFF4FA] hover:bg-[#D1E4FF] text-[#0061A4] text-xs font-bold cursor-pointer"
+                              >
+                                Detail
+                              </button>
+                              <button
+                                onClick={() => handleDeleteSession(sess)}
+                                title="Hapus Sesi"
+                                className="p-1.5 rounded-full text-slate-400 hover:text-red-600 hover:bg-red-50 cursor-pointer align-middle"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <PaginationBar
+                  currentPage={safeSessionsPage}
+                  totalItems={filteredSessions.length}
+                  pageSize={pageSize}
+                  onPageChange={setSessionsPage}
+                  onPageSizeChange={setPageSize}
+                />
+              </>
             )}
           </div>
         )}
@@ -1502,73 +1689,85 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Tidak ada pelanggaran disiplin siswa yang tercatat.
               </div>
             ) : (
-              filteredViolationSessions.map((sess) => {
-                const isExpanded = expandedViolationId === sess.id;
-                return (
-                  <div
-                    key={sess.id}
-                    className="bg-white border border-red-200 rounded-[24px] p-5 shadow-xs"
-                  >
+              <>
+                {paginatedViolationSessions.map((sess) => {
+                  const isExpanded = expandedViolationId === sess.id;
+                  return (
                     <div
-                      onClick={() =>
-                        setExpandedViolationId(isExpanded ? null : sess.id)
-                      }
-                      className="flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+                      key={sess.id}
+                      className="bg-white border border-red-200 rounded-[24px] p-5 shadow-xs"
                     >
-                      <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center font-mono font-extrabold">
-                          {sess.total_violations}
-                        </div>
-                        <div>
-                          <p className="font-bold text-[#001D36] text-sm sm:text-base">
-                            {sess.student_name}{' '}
-                            <span className="text-xs font-semibold text-[#0061A4]">
-                              ({sess.class_name})
-                            </span>
-                          </p>
-                          <p className="text-xs text-[#535F70]">
-                            Login: {new Date(sess.login_at).toLocaleString('id-ID')}{' '}
-                            • Status: {sess.end_reason}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 text-xs font-bold text-red-700">
-                        <span>
-                          {isExpanded ? 'Tutup Rincian' : 'Lihat Rincian'}
-                        </span>
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4" />
-                        )}
-                      </div>
-                    </div>
-
-                    {isExpanded && (
-                      <div className="mt-4 pt-4 border-t border-red-100 space-y-2">
-                        {(sess.violations_json || []).map((v, idx) => (
-                          <div
-                            key={v.id || idx}
-                            className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                          >
-                            <div>
-                              <span className="font-bold text-red-800 mr-2">
-                                [{v.type}]
-                              </span>
-                              <span className="text-red-700">{v.description}</span>
-                            </div>
-                            <span className="font-mono text-[11px] text-red-600 shrink-0 flex items-center gap-1">
-                              <Clock className="w-3 h-3" />
-                              {v.timestamp}
-                            </span>
+                      <div
+                        onClick={() =>
+                          setExpandedViolationId(isExpanded ? null : sess.id)
+                        }
+                        className="flex flex-wrap items-center justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center font-mono font-extrabold">
+                            {sess.total_violations}
                           </div>
-                        ))}
+                          <div>
+                            <p className="font-bold text-[#001D36] text-sm sm:text-base">
+                              {sess.student_name}{' '}
+                              <span className="text-xs font-semibold text-[#0061A4]">
+                                ({sess.class_name})
+                              </span>
+                            </p>
+                            <p className="text-xs text-[#535F70]">
+                              Login: {new Date(sess.login_at).toLocaleString('id-ID')}{' '}
+                              • Status: {sess.end_reason}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 text-xs font-bold text-red-700">
+                          <span>
+                            {isExpanded ? 'Tutup Rincian' : 'Lihat Rincian'}
+                          </span>
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4" />
+                          )}
+                        </div>
                       </div>
-                    )}
-                  </div>
-                );
-              })
+
+                      {isExpanded && (
+                        <div className="mt-4 pt-4 border-t border-red-100 space-y-2">
+                          {(sess.violations_json || []).map((v, idx) => (
+                            <div
+                              key={v.id || idx}
+                              className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            >
+                              <div>
+                                <span className="font-bold text-red-800 mr-2">
+                                  [{v.type}]
+                                </span>
+                                <span className="text-red-700">{v.description}</span>
+                              </div>
+                              <span className="font-mono text-[11px] text-red-600 shrink-0 flex items-center gap-1">
+                                <Clock className="w-3 h-3" />
+                                {v.timestamp}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                <div className="bg-white border border-[#D7E3F8] rounded-[24px] overflow-hidden shadow-xs">
+                  <PaginationBar
+                    currentPage={safeViolationsPage}
+                    totalItems={filteredViolationSessions.length}
+                    pageSize={pageSize}
+                    onPageChange={setViolationsPage}
+                    onPageSizeChange={setPageSize}
+                  />
+                </div>
+              </>
             )}
           </div>
         )}
