@@ -19,6 +19,21 @@ interface LoginScreenProps {
   sessionNotice?: string | null;
 }
 
+const CLASS_GROUPS = [
+  {
+    label: 'Kelas X',
+    options: Array.from({ length: 12 }, (_, i) => `X-${i + 1}`),
+  },
+  {
+    label: 'Kelas XI',
+    options: Array.from({ length: 12 }, (_, i) => `XI-${i + 1}`),
+  },
+  {
+    label: 'Kelas XII',
+    options: Array.from({ length: 12 }, (_, i) => `XII-${i + 1}`),
+  },
+];
+
 export const LoginScreen: React.FC<LoginScreenProps> = ({
   onLogin,
   onOpenAdmin,
@@ -41,7 +56,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     }
 
     if (!className.trim()) {
-      setError('Silakan isi kelas Anda (contoh: X-7, XI MIPA 1, XII IPS).');
+      setError('Silakan pilih kelas Anda.');
       return;
     }
 
@@ -149,16 +164,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               <label className="block text-xs font-semibold text-[#001D36] mb-1.5 uppercase tracking-wide">
                 Kelas Siswa <span className="text-red-500">*</span>
               </label>
-              <input
-                type="text"
+              <select
                 required
                 value={className}
                 onChange={(e) => setClassName(e.target.value)}
-                placeholder="Contoh: X-7, XI MIPA 1, XII IPS"
-                className="w-full h-13 px-4 bg-[#F8FAFD] border-b-2 border-[#73777F] focus:border-[#0061A4] rounded-t-xl text-[#191C1E] text-base placeholder-[#73777F]/60 outline-none transition-all duration-200 focus:bg-white"
-              />
+                className={`w-full h-13 px-4 bg-[#F8FAFD] border-b-2 border-[#73777F] focus:border-[#0061A4] rounded-t-xl text-base outline-none transition-all duration-200 focus:bg-white cursor-pointer ${
+                  className ? 'text-[#191C1E]' : 'text-[#73777F]/70'
+                }`}
+              >
+                <option value="">-- Pilih Kelas --</option>
+                {CLASS_GROUPS.map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.options.map((cls) => (
+                      <option key={cls} value={cls}>
+                        Kelas {cls}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
               <p className="text-[11px] text-[#535F70] mt-1">
-                Ketik kelas Anda secara manual (bebas format sesuai kelas di SMAN 1 Batu).
+                Pilih kelas Anda (X-1 s/d X-12, XI-1 s/d XI-12, XII-1 s/d XII-12).
               </p>
             </div>
 
